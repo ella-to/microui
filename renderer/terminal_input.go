@@ -181,23 +181,11 @@ func (p *inputParser) next(buf []byte, now time.Time) token {
 			return token{n: 1, kind: evKey, key: microui.KeyEscape}
 		}
 		return token{}
-	case 0x03:
-		return token{n: 1, quit: true}
-	case 0x1a:
-		return token{n: 1, suspend: true}
-	case 0x0c:
-		return token{n: 1, redraw: true}
-	case 0x01: // Ctrl-A: select all in a focused textbox
-		return token{n: 1, kind: evKey, key: microui.KeySelectAll}
-	case '\t':
-		return token{n: 1, kind: evKey, key: microui.KeyTab}
-	case '\r', '\n':
-		return token{n: 1, kind: evKey, key: microui.KeyReturn}
-	case 0x7f, 0x08:
-		return token{n: 1, kind: evKey, key: microui.KeyBackspace}
 	}
-	if c < 0x20 {
-		return token{n: 1} // other control byte: ignore
+	if c < 0x20 || c == 0x7f {
+		tok := control(c)
+		tok.n = 1
+		return tok
 	}
 	// a run of printable text, stopping before control bytes and before an
 	// incomplete trailing UTF-8 sequence
@@ -228,6 +216,7 @@ var (
 	pasteStartBytes = []byte(pasteStart)
 	pasteEndBytes   = []byte(pasteEnd)
 	semicolonBytes  = []byte{';'}
+	colonBytes      = []byte{':'}
 )
 
 // escape decodes an escape sequence at the start of buf. n == 0 means it is
@@ -280,12 +269,20 @@ func (p *inputParser) csi(buf []byte) token {
 
 	// split "a;b" into the key number and the xterm modifier parameter
 	first, mod, _ := bytes.Cut(params, semicolonBytes)
+	mod, rest, _ := bytes.Cut(mod, semicolonBytes)
+	first, _, _ = bytes.Cut(first, colonBytes) // kitty: "code:shifted:base"
+	mod, _, _ = bytes.Cut(mod, colonBytes)     // kitty: "mods:event"
 	mods := xtermMods(mod)
 	key := finalKey(final)
 	switch final {
 	case 'Z': // Shift-Tab
 		key, mods = microui.KeyTab, mods|microui.KeyShift
 	case '~': // legacy "CSI n ~" keys
+		if len(first) == 2 && first[0] == '2' && first[1] == '7' {
+			// xterm modifyOtherKeys: "CSI 27 ; mods ; code ~"
+			code, _, _ := bytes.Cut(rest, semicolonBytes)
+			return csiU(code, mods, n)
+		}
 		if len(first) == 1 {
 			switch first[0] {
 			case '1', '7':
@@ -307,6 +304,30 @@ func (p *inputParser) csi(buf []byte) token {
 		return token{n: n} // unhandled (function keys, focus events, ...)
 	}
 	return token{n: n, kind: evKey, key: key, mods: mods}
+}
+
+// control decodes a control byte (a Ctrl+key or Enter/Tab/Backspace); n is
+// left for the caller to set.
+func control(c byte) token {
+	switch c {
+	case 0x03:
+		return token{quit: true}
+	case 0x1a:
+		return token{suspend: true}
+	case 0x0c:
+		return token{redraw: true}
+	case 0x01: // Ctrl-A: select all in a focused textbox
+		return token{kind: evKey, key: microui.KeySelectAll}
+	case '\t':
+		return token{kind: evKey, key: microui.KeyTab}
+	case '\r', '\n':
+		return token{kind: evKey, key: microui.KeyReturn}
+	case 0x7f, 0x08:
+		return token{kind: evKey, key: microui.KeyBackspace}
+	case 0x1b:
+		return token{kind: evKey, key: microui.KeyEscape}
+	}
+	return token{} // other control byte: ignore
 }
 
 // finalKey maps the final byte of a cursor-key sequence to a key.
@@ -348,11 +369,23 @@ func xtermMods(s []byte) microui.Key {
 	return mods
 }
 
-// csiU decodes "CSI codepoint ; mods u".
+// csiU decodes "CSI codepoint ; mods u", the kitty keyboard protocol's
+// (and fixterms') encoding of keys that are ambiguous in legacy encoding.
+// Keys are reported as their legacy equivalents would be, so that Ctrl-C
+// still quits and Alt+key is still a bare Alt chord.
 func csiU(code []byte, mods microui.Key, n int) token {
 	cp, ok := atoi(code)
 	if !ok {
 		return token{n: n}
+	}
+	if k, text := keypad(cp); k != 0 || text != "" {
+		if text != "" && mods&(microui.KeyCtrl|microui.KeyAlt) == 0 {
+			return token{n: n, kind: evText, text: text}
+		}
+		if k == 0 {
+			return token{n: n}
+		}
+		return token{n: n, kind: evKey, key: k, mods: mods}
 	}
 	key := microui.Key(0)
 	switch cp {
@@ -362,19 +395,71 @@ func csiU(code []byte, mods microui.Key, n int) token {
 		key = microui.KeyReturn
 	case 27:
 		key = microui.KeyEscape
-	case 127:
+	case 127, 8:
 		key = microui.KeyBackspace
 	default:
 		switch {
-		case mods&microui.KeyCtrl != 0 && (cp == 'a' || cp == 'A'):
-			key, mods = microui.KeySelectAll, 0
-		case mods&(microui.KeyCtrl|microui.KeyAlt) == 0 && cp >= 0x20:
+		case cp < 0x20 || cp >= 0xe000 && cp <= 0xf8ff:
+			return token{n: n} // other functional keys (kitty private use area)
+		case mods&microui.KeyCtrl != 0 && cp >= '@' && cp <= '~' && cp != '`':
+			// Ctrl+key: decode it as the control byte the terminal would
+			// otherwise have sent
+			tok := control(byte(cp) & 0x1f)
+			tok.n = n
+			return tok
+		case mods&microui.KeyAlt != 0 && mods&microui.KeyCtrl == 0:
+			// ESC + key in legacy encoding: report the Alt chord only
+			return token{n: n, kind: evKey, key: microui.KeyAlt}
+		case mods&(microui.KeyCtrl|microui.KeyAlt) == 0:
 			return token{n: n, kind: evText, text: string(rune(cp))}
 		default:
 			return token{n: n}
 		}
 	}
 	return token{n: n, kind: evKey, key: key, mods: mods}
+}
+
+// keypad maps the kitty protocol's keypad key codes to a key or text.
+func keypad(cp int) (microui.Key, string) {
+	switch {
+	case cp >= 57399 && cp <= 57408:
+		return 0, string(rune('0' + cp - 57399))
+	}
+	switch cp {
+	case 57409:
+		return 0, "."
+	case 57410:
+		return 0, "/"
+	case 57411:
+		return 0, "*"
+	case 57412:
+		return 0, "-"
+	case 57413:
+		return 0, "+"
+	case 57414:
+		return microui.KeyReturn, ""
+	case 57415:
+		return 0, "="
+	case 57417:
+		return microui.KeyLeft, ""
+	case 57418:
+		return microui.KeyRight, ""
+	case 57419:
+		return microui.KeyUp, ""
+	case 57420:
+		return microui.KeyDown, ""
+	case 57421:
+		return microui.KeyPageUp, ""
+	case 57422:
+		return microui.KeyPageDown, ""
+	case 57423:
+		return microui.KeyHome, ""
+	case 57424:
+		return microui.KeyEnd, ""
+	case 57426:
+		return microui.KeyDelete, ""
+	}
+	return 0, ""
 }
 
 // paste decodes a bracketed paste, delivering it as text. Newlines and tabs

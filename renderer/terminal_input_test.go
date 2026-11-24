@@ -87,8 +87,15 @@ func TestParseKeys(t *testing.T) {
 		{"\x1b[1;5C", microui.KeyRight | microui.KeyCtrl},
 		{"\x01", microui.KeySelectAll},
 		{"\r", microui.KeyReturn},
-		{"\x1b[13;2u", microui.KeyReturn | microui.KeyShift}, // CSI u
-		{"\x1b[97;5u", microui.KeySelectAll},                 // CSI u Ctrl-A
+		{"\x1b[13;2u", microui.KeyReturn | microui.KeyShift},    // CSI u
+		{"\x1b[97;5u", microui.KeySelectAll},                    // CSI u Ctrl-A
+		{"\x1b[27u", microui.KeyEscape},                         // kitty Escape
+		{"\x1b[13;3u", microui.KeyReturn | microui.KeyAlt},      // kitty Alt+Enter
+		{"\x1b[105;5u", microui.KeyTab},                         // kitty Ctrl-I
+		{"\x1b[104;5u", microui.KeyBackspace},                   // kitty Ctrl-H
+		{"\x1b[120;3u", microui.KeyAlt},                         // kitty Alt+x
+		{"\x1b[57414u", microui.KeyReturn},                      // kitty keypad Enter
+		{"\x1b[27;2;13~", microui.KeyReturn | microui.KeyShift}, // modifyOtherKeys
 	}
 	for _, tc := range cases {
 		f := parseFrames(t, tc.in, time.Now())
@@ -192,5 +199,25 @@ func TestParseMouseZeroAllocs(t *testing.T) {
 	})
 	if allocs != 0 {
 		t.Fatalf("mouse motion parse allocated %.1f times/op, want 0", allocs)
+	}
+}
+
+func TestParseKittyControlKeys(t *testing.T) {
+	var p inputParser
+	for _, tc := range []struct {
+		in    string
+		check func(parseResult) bool
+	}{
+		{"\x1b[99;5u", func(r parseResult) bool { return r.quit }},     // Ctrl-C
+		{"\x1b[122;5u", func(r parseResult) bool { return r.suspend }}, // Ctrl-Z
+		{"\x1b[108;5u", func(r parseResult) bool { return r.redraw }},  // Ctrl-L
+	} {
+		if res := p.parse(microui.New(), []byte(tc.in), time.Now()); !tc.check(res) {
+			t.Errorf("%q: %+v", tc.in, res)
+		}
+	}
+	f := parseFrames(t, "\x1b[57400u\x1b[97u", time.Now())
+	if len(f) != 1 || f[0].text != "1a" {
+		t.Fatalf("keypad digit and plain key as text: %+v", f)
 	}
 }

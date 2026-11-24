@@ -446,8 +446,10 @@ const (
 		"\x1b[?25l" + // hide cursor
 		"\x1b[?7l" + // no autowrap
 		"\x1b[?2004h" + // bracketed paste
+		"\x1b[>1u" + // kitty keyboard protocol: disambiguate keys (Shift+Enter, ...)
 		"\x1b[2J"
 	seqLeave = "\x1b[0m" +
+		"\x1b[<u" + // pop the keyboard mode, before leaving the alternate screen
 		"\x1b[?2004l" +
 		"\x1b[?7h" +
 		"\x1b[?25h" +
