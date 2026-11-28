@@ -1119,10 +1119,27 @@ otherwise. Force a mode with `WithColorMode` or by exporting
 | Esc | reported after a 40 ms quiet period, so it's never confused with an escape sequence |
 | Ctrl-A | `KeySelectAll` |
 | Paste | bracketed paste, delivered as text (newlines become spaces) |
-| Ctrl-C | quit · **Ctrl-L** full redraw · **Ctrl-Z** suspend (Unix) |
+| Ctrl-C | quit · **Ctrl-L** full redraw · **Ctrl-Z** suspend (Unix); all three pass through under `SetRawInput` |
 
 Input is fed one coherent batch per frame (see §16), so fast typing, held
 Backspace and pastes are never lost or reordered.
+
+**Raw keyboard passthrough.** To host something that reads the terminal's
+own byte stream (an embedded shell on a pty, an editor), hand the keyboard to
+it with `term.SetRawInput(fn)`: every keyboard byte (Ctrl-C, Ctrl-Z, Esc and
+bracketed pastes included) goes to `fn` untouched instead of to microui, while
+mouse reports keep driving the UI, so a click elsewhere can take the keyboard
+back with `term.SetRawInput(nil)`. While it is on, the kitty keyboard protocol
+is suspended, so the bytes use the legacy encoding programs expect. Call it
+from the UI builder; `fn` runs on the frame loop and must not keep the slice.
+
+```go
+if termFocused {
+	term.SetRawInput(func(b []byte) { pty.Write(b) })
+} else {
+	term.SetRawInput(nil)
+}
+```
 
 **Lifecycle.** Resizes (SIGWINCH on Unix, polled on Windows) trigger a full
 repaint. SIGINT, SIGTERM and SIGHUP make `Poll` report quit, so `Run` returns

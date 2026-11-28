@@ -56,6 +56,7 @@ type Terminal struct {
 	heldMods microui.Key // modifiers synthesized for a mouse click, released next Poll
 	wake     chan struct{}
 	escTimer *time.Timer
+	raw      func([]byte) // keyboard passthrough sink (see SetRawInput)
 
 	quit      atomic.Bool // set by signals
 	resized   atomic.Bool // set by SIGWINCH
@@ -312,6 +313,18 @@ func (t *Terminal) Poll(ctx *microui.Context) bool {
 	if len(t.pending) == 0 {
 		return false
 	}
+	if t.raw != nil {
+		res := t.parser.parseRaw(ctx, t.pending, time.Now(), t.raw)
+		t.pending = append(t.pending[:0], t.pending[res.n:]...)
+		t.heldMods = res.heldMods
+		switch {
+		case res.split:
+			t.signalWake()
+		case res.escWait:
+			t.armEscTimer()
+		}
+		return false
+	}
 	res := t.parser.parse(ctx, t.pending, time.Now())
 	t.pending = append(t.pending[:0], t.pending[res.n:]...)
 	t.heldMods = res.heldMods
@@ -464,6 +477,9 @@ func (t *Terminal) enterModes() {
 	if t.cfg.mouse {
 		s += seqMouseOn
 	}
+	if t.raw != nil {
+		s += seqRawOn // re-entering after a suspend: keep the legacy encoding
+	}
 	io.WriteString(t.out, s)
 	t.fullRedraw = true
 }
@@ -473,6 +489,9 @@ func (t *Terminal) leaveModes() {
 	s := seqLeave
 	if t.cfg.mouse {
 		s = seqMouseOff + s
+	}
+	if t.raw != nil {
+		s = seqRawOff + s // pop raw mode's entry too, keeping the stack balanced
 	}
 	io.WriteString(t.out, s)
 }
