@@ -1,0 +1,651 @@
+// Package scene turns a sequence of immediate-mode frames into the smallest
+// set of changes to a retained tree of native views.
+//
+// Each frame the renderer rebuilds the whole list of nodes with a Differ's
+// builder methods, then Commit compares it with the previous frame's and
+// encodes the difference as a compact binary batch for the native side. An
+// unchanged frame encodes to nothing, so it costs no native call at all.
+//
+// The package is platform-neutral and does not allocate once warmed up.
+package scene
+
+import (
+	"encoding/binary"
+	"slices"
+
+	"ella.to/microui"
+)
+
+// Kind is a node's type. The values are part of the wire format.
+type Kind uint8
+
+const (
+	Group  Kind = iota + 1 // container
+	Clip                   // clipping container
+	Scroll                 // clipping, scrolling container
+	Button
+	Box  // filled rectangle
+	Text // one line of text
+	Icon
+)
+
+func (k Kind) container() bool { return k <= Scroll }
+
+// node is one view. Two nodes that are equal (ignoring the bookkeeping at the
+// top) look the same.
+type node struct {
+	kind   Kind
+	parent int32 // index in the frame's node list, or -1 for the surface
+	slot   int32 // the native view, once matched or created
+	id     microui.ID
+
+	rect    microui.Rect // relative to the parent
+	clip    edges        // how much of each edge is cut off
+	text    string
+	font    int32
+	ink     microui.Color
+	fill    fill
+	radius  int32
+	state   uint32
+	icon    int32
+	content microui.Vec2
+	scroll  microui.Vec2
+}
+
+type edges struct{ l, t, r, b int32 }
+
+type fill struct{ rest, hover, press, border microui.Color }
+
+// Operation codes and property bits of the wire format. A batch is a sequence
+// of little-endian 32-bit words. Each operation starts with opcode|slot<<8;
+// slot 0 is the surface. Text is a byte count then UTF-8 padded to a word.
+// Colors are 0xAARRGGBB.
+const (
+	opCreate     = 1 // kind|parentSlot<<8: append a new view to its parent
+	opRemove     = 2 // descendants are removed explicitly, children first
+	opMove       = 3 // slot to insert before, or 0 for last
+	opProps      = 4 // property mask, then each property in bit order
+	opBackground = 5 // color
+)
+
+const (
+	propFrame   = 1 << iota // x y w h
+	propClip                // left top right bottom
+	propText                // text
+	propFont                // font id
+	propInk                 // color
+	propFill                // rest hover press border
+	propRadius              // radius
+	propState               // state bits
+	propIcon                // microui.Icon
+	propContent             // w h
+	propScroll              // x y
+)
+
+// Bits of propState.
+const (
+	StateLoading = 1 << iota
+	StateDisabled
+	StatePlatformLook
+	StateAlignCenter
+	StateAlignRight
+)
+
+// kindProps is which properties each kind of view has.
+var kindProps = [...]uint32{
+	Group:  propFrame,
+	Clip:   propFrame,
+	Scroll: propFrame | propContent | propScroll,
+	Button: propFrame | propText | propFont | propInk | propFill | propRadius | propState,
+	Box:    propFrame | propInk,
+	Text:   propFrame | propClip | propText | propFont | propInk,
+	Icon:   propFrame | propClip | propInk | propIcon,
+}
+
+// Differ accumulates a frame and diffs it against the previous one. The zero
+// value is ready to use.
+type Differ struct {
+	prev, cur []node
+	bg        microui.Color
+	prevBG    microui.Color
+	hasBG     bool // prevBG is what the native side shows
+
+	// builder state
+	open    []int32 // indices of the open containers
+	origin  []microui.Vec2
+	clip    microui.Rect
+	clipped bool
+
+	// slots: free ones to reuse, and what each holds
+	free  []int32
+	slots []int32 // slot -> index in prev, or -1
+
+	out []byte
+
+	// scratch for rematch
+	byKey   map[matchKey]int32
+	chain   []int32 // next prev node with the same key, or -1
+	claimed []bool
+	order   orderScratch
+}
+
+// ---- building a frame ---------------------------------------------------------
+
+// Begin starts a frame on a surface of color bg.
+func (d *Differ) Begin(bg microui.Color) {
+	d.cur = d.cur[:0]
+	d.open = d.open[:0]
+	d.origin = d.origin[:0]
+	d.clipped = false
+	d.bg = bg
+}
+
+// SetClip clips following text and icons to r.
+func (d *Differ) SetClip(r microui.Rect) { d.clip, d.clipped = r, true }
+
+// add appends a node at surface-space rect r.
+func (d *Differ) add(n node, r microui.Rect) *node {
+	n.parent = -1
+	if i := len(d.open) - 1; i >= 0 {
+		n.parent = d.open[i]
+		r.X -= d.origin[i].X
+		r.Y -= d.origin[i].Y
+	}
+	n.rect = r
+	d.cur = append(d.cur, n)
+	return &d.cur[len(d.cur)-1]
+}
+
+// Open starts a container; nodes until the matching Close are inside it.
+func (d *Differ) Open(w *microui.Widget) {
+	k := Group
+	switch w.Kind {
+	case microui.WidgetClip:
+		k = Clip
+	case microui.WidgetScroll:
+		k = Scroll
+	}
+	n := node{kind: k, id: w.ID}
+	if k == Scroll {
+		n.content, n.scroll = w.Content, w.Scroll
+	}
+	d.add(n, w.Rect)
+	d.open = append(d.open, int32(len(d.cur)-1))
+	d.origin = append(d.origin, microui.Vec2{X: w.Rect.X, Y: w.Rect.Y})
+	d.clipped = false
+}
+
+// Close ends the innermost container.
+func (d *Differ) Close() {
+	d.open = d.open[:len(d.open)-1]
+	d.origin = d.origin[:len(d.origin)-1]
+	d.clipped = false
+}
+
+// Button adds a push button.
+func (d *Differ) Button(w *microui.Widget, font int32) {
+	n := node{
+		kind: Button, id: w.ID, text: w.Text, font: font, ink: w.Ink, radius: int32(w.Radius),
+		fill: fill{w.Fill, w.Hover, w.Press, w.Border},
+	}
+	set := func(on bool, bit uint32) {
+		if on {
+			n.state |= bit
+		}
+	}
+	set(w.Loading, StateLoading)
+	set(w.Disabled, StateDisabled)
+	set(w.Look == microui.LookPlatform, StatePlatformLook)
+	set(w.Align&microui.OptAlignCenter != 0, StateAlignCenter)
+	set(w.Align&microui.OptAlignRight != 0, StateAlignRight)
+	d.add(n, w.Rect)
+}
+
+// Box adds a filled rectangle.
+func (d *Differ) Box(r microui.Rect, c microui.Color) {
+	d.add(node{kind: Box, ink: c}, r)
+}
+
+// Text adds a line of text measuring r.
+func (d *Differ) Text(s string, font int32, r microui.Rect, c microui.Color) {
+	if e, ok := d.visible(r); ok && s != "" {
+		d.add(node{kind: Text, text: s, font: font, ink: c, clip: e}, r)
+	}
+}
+
+// Icon adds a built-in icon.
+func (d *Differ) Icon(id microui.Icon, r microui.Rect, c microui.Color) {
+	if e, ok := d.visible(r); ok {
+		d.add(node{kind: Icon, icon: int32(id), ink: c, clip: e}, r)
+	}
+}
+
+// visible returns how much of r the clip rectangle cuts off each edge, and
+// whether anything is left.
+func (d *Differ) visible(r microui.Rect) (edges, bool) {
+	if r.Empty() {
+		return edges{}, false
+	}
+	if !d.clipped {
+		return edges{}, true
+	}
+	in := r.Intersect(d.clip)
+	if in.Empty() {
+		return edges{}, false
+	}
+	return edges{
+		l: int32(in.X - r.X),
+		t: int32(in.Y - r.Y),
+		r: int32(r.X + r.W - in.X - in.W),
+		b: int32(r.Y + r.H - in.Y - in.H),
+	}, true
+}
+
+// ---- events ---------------------------------------------------------------------
+
+// Lookup returns the control a native view stands for, or false if the view
+// is gone (its event was already in flight).
+func (d *Differ) Lookup(slot int32) (microui.ID, bool) {
+	if slot <= 0 || int(slot) >= len(d.slots) || d.slots[slot] < 0 {
+		return 0, false
+	}
+	return d.prev[d.slots[slot]].id, true
+}
+
+// NoteScroll records that the user scrolled a view, so that the next Commit
+// does not mistake the offset for one the program has yet to apply.
+func (d *Differ) NoteScroll(slot int32, x, y int) {
+	if _, ok := d.Lookup(slot); ok {
+		d.prev[d.slots[slot]].scroll = microui.Vec2{X: x, Y: y}
+	}
+}
+
+// Reset forgets the native side: the next Commit recreates everything.
+func (d *Differ) Reset() {
+	d.prev = d.prev[:0]
+	d.free = d.free[:0]
+	d.slots = d.slots[:0]
+	d.hasBG = false
+}
+
+// ---- diffing ----------------------------------------------------------------------
+
+// Commit ends the frame and returns the batch that brings the native side up
+// to date, or nil if it already is. The batch is valid until the next Commit.
+func (d *Differ) Commit() []byte {
+	if len(d.open) != 0 {
+		panic("scene: unclosed container")
+	}
+	if len(d.slots) == 0 {
+		d.slots = append(d.slots, -1) // slot 0 is the surface
+	}
+	d.out = d.out[:0]
+	if !d.hasBG || d.bg != d.prevBG {
+		d.word(opBackground)
+		d.color(d.bg)
+		d.prevBG, d.hasBG = d.bg, true
+	}
+	if d.sameShape() {
+		// The usual frame: the same views, perhaps with different properties.
+		for i := range d.cur {
+			d.cur[i].slot = d.prev[i].slot
+			d.update(&d.prev[i], &d.cur[i])
+		}
+	} else {
+		d.rematch()
+	}
+	d.prev, d.cur = d.cur, d.prev
+	for i := range d.prev {
+		d.slots[d.prev[i].slot] = int32(i)
+	}
+	if len(d.out) == 0 {
+		return nil
+	}
+	return d.out
+}
+
+// sameShape reports whether the frame has the previous one's nodes in the same
+// order. If much of the text differs it says no even so: rows probably
+// scrolled by, and rematch will find the text's old views instead of
+// rewriting each one.
+func (d *Differ) sameShape() bool {
+	if len(d.prev) != len(d.cur) {
+		return false
+	}
+	moved := 0
+	for i := range d.cur {
+		a, b := &d.prev[i], &d.cur[i]
+		if a.kind != b.kind || a.parent != b.parent || a.id != b.id {
+			return false
+		}
+		if a.kind == Text && a.text != b.text {
+			moved++
+		}
+	}
+	return moved <= 4 || moved <= len(d.cur)/8
+}
+
+// matchKey is what makes a node in one frame the same view in the next.
+type matchKey struct {
+	parent int32 // slot
+	kind   Kind
+	id     microui.ID
+	text   string // only for exact matches of text
+}
+
+// rematch diffs frames whose structure differs.
+func (d *Differ) rematch() {
+	if d.byKey == nil {
+		d.byKey = make(map[matchKey]int32)
+	}
+	d.claimed = append(d.claimed[:0], make([]bool, len(d.prev))...)
+
+	// Pass 1: controls and containers match by identity, text by content. A
+	// node's parent precedes it, so its slot is already known.
+	const unmatched = 0
+	prevKey := func(n *node, exact bool) matchKey {
+		k := matchKey{parent: slotOf(d.prev, n.parent), kind: n.kind, id: n.id}
+		if exact && n.kind == Text {
+			k.text = n.text
+		}
+		return k
+	}
+	curKey := func(n *node, exact bool) matchKey {
+		k := matchKey{parent: slotOf(d.cur, n.parent), kind: n.kind, id: n.id}
+		if exact && n.kind == Text {
+			k.text = n.text
+		}
+		return k
+	}
+	d.index(func(n *node) (matchKey, bool) { return prevKey(n, true), true })
+	for i := range d.cur {
+		n := &d.cur[i]
+		n.slot = unmatched
+		if n.parent >= 0 && d.cur[n.parent].slot == unmatched {
+			continue // inside a new container: new itself
+		}
+		if j, ok := d.claim(curKey(n, true)); ok {
+			n.slot = d.prev[j].slot
+		}
+	}
+	// Pass 2: leftover drawing is recycled in order, whatever it shows.
+	d.index(func(n *node) (matchKey, bool) {
+		return prevKey(n, false), n.id == 0 && !n.kind.container()
+	})
+	for i := range d.cur {
+		n := &d.cur[i]
+		if n.slot != unmatched || n.id != 0 || n.kind.container() ||
+			(n.parent >= 0 && d.cur[n.parent].slot == unmatched) {
+			continue
+		}
+		if j, ok := d.claim(curKey(n, false)); ok {
+			n.slot = d.prev[j].slot
+		}
+	}
+
+	// Remove what is gone, children before parents, then create and update in
+	// order, parents before children.
+	for i := len(d.prev) - 1; i >= 0; i-- {
+		if !d.claimed[i] {
+			s := d.prev[i].slot
+			d.word(opRemove | uint32(s)<<8)
+			d.free = append(d.free, s)
+			d.slots[s] = -1
+		}
+	}
+	for i := range d.cur {
+		n := &d.cur[i]
+		if n.slot != unmatched {
+			d.update(&d.prev[d.slots[n.slot]], n)
+			continue
+		}
+		n.slot = d.alloc()
+		d.word(opCreate | uint32(n.slot)<<8)
+		d.word(uint32(n.kind) | uint32(slotOf(d.cur, n.parent))<<8)
+		d.props(n, kindProps[n.kind])
+	}
+	d.reorder()
+	clear(d.byKey) // do not keep last frame's strings alive
+}
+
+// slotOf returns the slot of node i of nodes, or 0 (the surface) for -1.
+func slotOf(nodes []node, i int32) int32 {
+	if i < 0 {
+		return 0
+	}
+	return nodes[i].slot
+}
+
+// index fills byKey with the unclaimed previous nodes that key accepts. Nodes
+// with equal keys are chained in order.
+func (d *Differ) index(key func(*node) (matchKey, bool)) {
+	clear(d.byKey)
+	d.chain = append(d.chain[:0], make([]int32, len(d.prev))...)
+	for i := len(d.prev) - 1; i >= 0; i-- {
+		if d.claimed[i] {
+			continue
+		}
+		k, ok := key(&d.prev[i])
+		if !ok {
+			continue
+		}
+		next, dup := d.byKey[k]
+		if !dup {
+			next = -1
+		}
+		d.chain[i] = next
+		d.byKey[k] = int32(i)
+	}
+}
+
+// claim takes the first unclaimed previous node with key k.
+func (d *Differ) claim(k matchKey) (int32, bool) {
+	i, ok := d.byKey[k]
+	if !ok || i < 0 {
+		return 0, false
+	}
+	d.claimed[i] = true
+	d.byKey[k] = d.chain[i]
+	return i, true
+}
+
+// alloc returns an unused slot.
+func (d *Differ) alloc() int32 {
+	if n := len(d.free); n > 0 {
+		s := d.free[n-1]
+		d.free = d.free[:n-1]
+		return s
+	}
+	d.slots = append(d.slots, -1)
+	return int32(len(d.slots) - 1)
+}
+
+// update encodes the properties in which n differs from old.
+func (d *Differ) update(old, n *node) {
+	var m uint32
+	if old.rect != n.rect {
+		m |= propFrame
+	}
+	if old.clip != n.clip {
+		m |= propClip
+	}
+	if old.text != n.text {
+		m |= propText
+	}
+	if old.font != n.font {
+		m |= propFont
+	}
+	if old.ink != n.ink {
+		m |= propInk
+	}
+	if old.fill != n.fill {
+		m |= propFill
+	}
+	if old.radius != n.radius {
+		m |= propRadius
+	}
+	if old.state != n.state {
+		m |= propState
+	}
+	if old.icon != n.icon {
+		m |= propIcon
+	}
+	if old.content != n.content {
+		m |= propContent
+	}
+	if old.scroll != n.scroll {
+		m |= propScroll
+	}
+	if m != 0 {
+		d.props(n, m)
+	}
+}
+
+// ---- encoding -----------------------------------------------------------------------
+
+func (d *Differ) word(v uint32) { d.out = binary.LittleEndian.AppendUint32(d.out, v) }
+
+func (d *Differ) color(c microui.Color) {
+	d.word(uint32(c.A)<<24 | uint32(c.R)<<16 | uint32(c.G)<<8 | uint32(c.B))
+}
+
+func (d *Differ) vec(v microui.Vec2) {
+	d.word(uint32(int32(v.X)))
+	d.word(uint32(int32(v.Y)))
+}
+
+// props encodes the properties of n in mask m.
+func (d *Differ) props(n *node, m uint32) {
+	d.word(opProps | uint32(n.slot)<<8)
+	d.word(m)
+	if m&propFrame != 0 {
+		d.vec(microui.Vec2{X: n.rect.X, Y: n.rect.Y})
+		d.vec(microui.Vec2{X: n.rect.W, Y: n.rect.H})
+	}
+	if m&propClip != 0 {
+		d.word(uint32(n.clip.l))
+		d.word(uint32(n.clip.t))
+		d.word(uint32(n.clip.r))
+		d.word(uint32(n.clip.b))
+	}
+	if m&propText != 0 {
+		d.word(uint32(len(n.text)))
+		d.out = append(d.out, n.text...)
+		for len(d.out)%4 != 0 {
+			d.out = append(d.out, 0)
+		}
+	}
+	if m&propFont != 0 {
+		d.word(uint32(n.font))
+	}
+	if m&propInk != 0 {
+		d.color(n.ink)
+	}
+	if m&propFill != 0 {
+		d.color(n.fill.rest)
+		d.color(n.fill.hover)
+		d.color(n.fill.press)
+		d.color(n.fill.border)
+	}
+	if m&propRadius != 0 {
+		d.word(uint32(n.radius))
+	}
+	if m&propState != 0 {
+		d.word(n.state)
+	}
+	if m&propIcon != 0 {
+		d.word(uint32(n.icon))
+	}
+	if m&propContent != 0 {
+		d.vec(n.content)
+	}
+	if m&propScroll != 0 {
+		d.vec(n.scroll)
+	}
+}
+
+// ---- sibling order ------------------------------------------------------------------
+
+// orderScratch is reorder's working memory.
+type orderScratch struct {
+	items []orderItem
+	tails []int32 // tails[k] ends the best increasing run of length k+1
+	back  []int32 // predecessor in its run
+	keep  []bool
+}
+
+// orderItem is a node, where its native view now sits among its siblings, and
+// where it should.
+type orderItem struct {
+	parent int32 // slot
+	want   int32 // index in cur
+	have   int64
+}
+
+// reorder encodes the moves that put every sibling list in order, touching as
+// few views as possible: those on a longest increasing run stay put.
+func (d *Differ) reorder() {
+	s := &d.order
+	s.items = s.items[:0]
+	for i := range d.cur {
+		n := &d.cur[i]
+		// Surviving views kept their order; created ones were appended in order.
+		have := int64(len(d.prev)) + int64(i)
+		if j := d.slots[n.slot]; j >= 0 {
+			have = int64(j)
+		}
+		s.items = append(s.items, orderItem{slotOf(d.cur, n.parent), int32(i), have})
+	}
+	slices.SortFunc(s.items, func(a, b orderItem) int {
+		if a.parent != b.parent {
+			return int(a.parent - b.parent)
+		}
+		return int(a.want - b.want)
+	})
+	for lo := 0; lo < len(s.items); {
+		hi := lo + 1
+		sorted := true
+		for hi < len(s.items) && s.items[hi].parent == s.items[lo].parent {
+			sorted = sorted && s.items[hi].have > s.items[hi-1].have
+			hi++
+		}
+		if !sorted {
+			d.reorderSiblings(s.items[lo:hi])
+		}
+		lo = hi
+	}
+}
+
+func (d *Differ) reorderSiblings(items []orderItem) {
+	s := &d.order
+	s.tails = s.tails[:0]
+	s.back = append(s.back[:0], make([]int32, len(items))...)
+	s.keep = append(s.keep[:0], make([]bool, len(items))...)
+	for i := range items {
+		k, _ := slices.BinarySearchFunc(s.tails, items[i].have, func(t int32, have int64) int {
+			return int(items[t].have - have)
+		})
+		s.back[i] = -1
+		if k > 0 {
+			s.back[i] = s.tails[k-1]
+		}
+		if k == len(s.tails) {
+			s.tails = append(s.tails, int32(i))
+		} else {
+			s.tails[k] = int32(i)
+		}
+	}
+	for i := s.tails[len(s.tails)-1]; i >= 0; i = s.back[i] {
+		s.keep[i] = true
+	}
+	// Back to front, so the sibling each view goes before is already in place.
+	before := uint32(0)
+	for i := len(items) - 1; i >= 0; i-- {
+		slot := uint32(d.cur[items[i].want].slot)
+		if !s.keep[i] {
+			d.word(opMove | slot<<8)
+			d.word(before)
+		}
+		before = slot
+	}
+}

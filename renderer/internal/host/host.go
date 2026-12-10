@@ -1,0 +1,72 @@
+// Package host is the contract between the native renderer and a platform.
+//
+// The renderer decides what the screen holds and encodes changes to it (see
+// package scene); a Host owns the platform's views, applies those changes and
+// reports events. There is one per platform: internal/ios, internal/android
+// and internal/web.
+package host
+
+// Host is a platform's native UI.
+//
+// Every method but RequestFrame and Stop is called on the platform's UI
+// thread, from inside a Handler call or before Run.
+type Host interface {
+	// DefineFont makes a font available as id and returns its line height.
+	DefineFont(id int32, f Font) (lineHeight float64)
+	// TextWidth measures s in a defined font.
+	TextWidth(font int32, s string) float64
+	// Apply executes a scene.Differ batch. ops is only valid during the call.
+	Apply(ops []byte)
+	// RequestFrame asks for a Handler.Frame call at the next display refresh.
+	// Repeated requests before it coalesce. Safe from any goroutine.
+	RequestFrame()
+	// Run delivers events and frames to h until Stop, or forever on platforms
+	// whose apps do not exit.
+	Run(h Handler) error
+	// Stop ends Run. Safe from any goroutine.
+	Stop()
+}
+
+// Handler receives a Host's callbacks, always on the UI thread.
+type Handler interface {
+	Event(Event)
+	Frame()
+}
+
+// Font describes a typeface in layout units.
+type Font struct {
+	Family string // "" is the system font
+	Size   float64
+	Weight int // 100 to 900
+	Italic bool
+}
+
+// Kind identifies an Event. The values are shared with the native code.
+type Kind int32
+
+const (
+	// Attach: a fresh, empty surface replaced the previous one, if any.
+	Attach Kind = iota + 1
+	// Viewport: the surface is A by B, with insets C, D, E, F (top, right,
+	// bottom, left).
+	Viewport
+	// Action: the widget in Slot was activated at (A, B).
+	Action
+	// Scroll: the scroll container in Slot moved to offset (A, B).
+	Scroll
+	// Move, Down, Up: the pointer, at (A, B). C is 1 for touch, which unlike
+	// a mouse does not hover.
+	Move
+	Down
+	Up
+	// Scrollbar: scrollbars take A from the containers they appear in. Only
+	// sent by platforms whose scrollbars do not float over content.
+	Scrollbar
+)
+
+// Event is something that happened on the platform, in layout units.
+type Event struct {
+	Kind             Kind
+	Slot             int32
+	A, B, C, D, E, F float32
+}

@@ -1,0 +1,425 @@
+package scene
+
+import (
+	"encoding/binary"
+	"fmt"
+	"math/rand/v2"
+	"strconv"
+	"testing"
+
+	"ella.to/microui"
+)
+
+// view is a native view in a model of the native side.
+type view struct {
+	node
+	parent   *view
+	children []*view
+}
+
+// model applies batches the way the native code does, and fails the test on
+// anything native code could not do.
+type model struct {
+	t     *testing.T
+	views map[uint32]*view
+	root  *view
+	bg    uint32
+	ops   map[uint32]int // how many of each operation
+}
+
+func newModel(t *testing.T) *model {
+	root := &view{}
+	return &model{t: t, root: root, views: map[uint32]*view{0: root}, ops: map[uint32]int{}}
+}
+
+func (m *model) get(slot uint32) *view {
+	v := m.views[slot]
+	if v == nil {
+		m.t.Fatalf("no view in slot %d", slot)
+	}
+	return v
+}
+
+func (v *view) detach() {
+	for i, c := range v.parent.children {
+		if c == v {
+			v.parent.children = append(v.parent.children[:i:i], v.parent.children[i+1:]...)
+			return
+		}
+	}
+}
+
+func (m *model) apply(b []byte) {
+	u32 := func() uint32 {
+		v := binary.LittleEndian.Uint32(b)
+		b = b[4:]
+		return v
+	}
+	i := func() int { return int(int32(u32())) }
+	col := func() microui.Color {
+		c := u32()
+		return microui.Color{A: uint8(c >> 24), R: uint8(c >> 16), G: uint8(c >> 8), B: uint8(c)}
+	}
+	clear(m.ops)
+	for len(b) > 0 {
+		w := u32()
+		slot := w >> 8
+		m.ops[w&255]++
+		switch w & 255 {
+		case opCreate:
+			k := u32()
+			if m.views[slot] != nil {
+				m.t.Fatalf("slot %d created twice", slot)
+			}
+			v := &view{parent: m.get(k >> 8)}
+			v.kind = Kind(k & 255)
+			v.slot = int32(slot)
+			v.parent.children = append(v.parent.children, v)
+			m.views[slot] = v
+		case opRemove:
+			v := m.get(slot)
+			if len(v.children) != 0 {
+				m.t.Fatalf("slot %d removed before its children", slot)
+			}
+			v.detach()
+			delete(m.views, slot)
+		case opMove:
+			v, before := m.get(slot), u32()
+			v.detach()
+			at := len(v.parent.children)
+			if before != 0 {
+				b := m.get(before)
+				if b.parent != v.parent {
+					m.t.Fatal("moved before a view that is not a sibling")
+				}
+				for j, c := range v.parent.children {
+					if c == b {
+						at = j
+					}
+				}
+			}
+			s := append([]*view{}, v.parent.children[:at]...)
+			v.parent.children = append(append(s, v), v.parent.children[at:]...)
+		case opProps:
+			v, mask := m.get(slot), u32()
+			if mask&^kindProps[v.kind] != 0 {
+				m.t.Fatalf("kind %d got properties %b", v.kind, mask)
+			}
+			if mask&propFrame != 0 {
+				v.rect = microui.Rect{X: i(), Y: i(), W: i(), H: i()}
+			}
+			if mask&propClip != 0 {
+				v.clip = edges{int32(i()), int32(i()), int32(i()), int32(i())}
+			}
+			if mask&propText != 0 {
+				n := i()
+				v.text = string(b[:n])
+				b = b[(n+3)&^3:]
+			}
+			if mask&propFont != 0 {
+				v.font = int32(i())
+			}
+			if mask&propInk != 0 {
+				v.ink = col()
+			}
+			if mask&propFill != 0 {
+				v.fill = fill{col(), col(), col(), col()}
+			}
+			if mask&propRadius != 0 {
+				v.radius = int32(i())
+			}
+			if mask&propState != 0 {
+				v.state = u32()
+			}
+			if mask&propIcon != 0 {
+				v.icon = int32(i())
+			}
+			if mask&propContent != 0 {
+				v.content = microui.Vec2{X: i(), Y: i()}
+			}
+			if mask&propScroll != 0 {
+				v.scroll = microui.Vec2{X: i(), Y: i()}
+			}
+		case opBackground:
+			m.bg = u32()
+		default:
+			m.t.Fatalf("bad opcode %d", w&255)
+		}
+	}
+}
+
+// describe prints a tree for comparison.
+func describe(n *node, depth int) string {
+	c := *n
+	c.slot, c.parent, c.id = 0, 0, 0
+	return fmt.Sprintf("%*s%+v\n", depth*2, "", c)
+}
+
+func (m *model) String() string {
+	s := ""
+	var walk func(v *view, depth int)
+	walk = func(v *view, depth int) {
+		for _, c := range v.children {
+			s += describe(&c.node, depth)
+			walk(c, depth+1)
+		}
+	}
+	walk(m.root, 0)
+	return s
+}
+
+// wanted prints the frame a Differ last committed.
+func wanted(d *Differ) string {
+	s := ""
+	depth := make([]int, len(d.prev))
+	for i := range d.prev {
+		n := &d.prev[i]
+		if n.parent >= 0 {
+			depth[i] = depth[n.parent] + 1
+		}
+		s += describe(n, depth[i])
+	}
+	return s
+}
+
+func commit(t *testing.T, d *Differ, m *model) {
+	t.Helper()
+	m.apply(d.Commit())
+	if got, want := m.String(), wanted(d); got != want {
+		t.Fatalf("native side has\n%s\nwant\n%s", got, want)
+	}
+}
+
+func row(i int) microui.Rect { return microui.Rect{X: 5, Y: i * 20, W: 100, H: 16} }
+
+var white = microui.Hex(0xffffff)
+
+// TestRandomFrames checks that whatever a frame follows, applying its batch
+// yields exactly that frame: same views, order, nesting and properties.
+func TestRandomFrames(t *testing.T) {
+	for seed := range uint64(300) {
+		rng := rand.New(rand.NewPCG(seed, 1))
+		var d Differ
+		m := newModel(t)
+		var build func(depth int)
+		build = func(depth int) {
+			for range rng.IntN(6) {
+				r := microui.Rect{X: rng.IntN(50), Y: rng.IntN(50), W: 1 + rng.IntN(50), H: 1 + rng.IntN(50)}
+				w := microui.Widget{ID: microui.ID(1 + rng.IntN(5)), Rect: r, Text: strconv.Itoa(rng.IntN(4))}
+				if rng.IntN(5) == 0 {
+					d.SetClip(microui.Rect{X: rng.IntN(60), Y: rng.IntN(60), W: rng.IntN(60), H: rng.IntN(60)})
+				}
+				switch k := rng.IntN(7); {
+				case k < 3 && depth < 4:
+					w.Kind = microui.WidgetKind(k) // group, clip, scroll
+					w.Content = microui.Vec2{X: rng.IntN(3), Y: rng.IntN(3)}
+					w.Scroll = microui.Vec2{X: rng.IntN(2), Y: rng.IntN(2)}
+					d.Open(&w)
+					build(depth + 1)
+					d.Close()
+				case k == 3:
+					w.Loading = rng.IntN(2) == 0
+					w.Kind = microui.WidgetButton
+					d.Button(&w, int32(rng.IntN(2)))
+				case k == 4:
+					d.Box(r, microui.Color{A: uint8(rng.IntN(3))})
+				case k == 5:
+					d.Icon(microui.IconCheck, r, white)
+				default:
+					// Every length of padding, and multi-byte text.
+					d.Text([]string{"a", "bc", "def", "ghij", "é…👋", ""}[rng.IntN(6)], 1, r, white)
+				}
+			}
+		}
+		for range 30 {
+			d.Begin(microui.Color{A: uint8(rng.IntN(2))})
+			build(0)
+			commit(t, &d, m)
+			if rng.IntN(10) == 0 { // the native side starts over
+				d.Reset()
+				m = newModel(t)
+			}
+		}
+	}
+}
+
+func TestIdenticalFrameIsFree(t *testing.T) {
+	var d Differ
+	m := newModel(t)
+	for i := range 3 {
+		d.Begin(white)
+		for j := range 10 {
+			d.Text("row "+strconv.Itoa(j), 1, row(j), white)
+		}
+		if i == 0 {
+			commit(t, &d, m)
+		} else if ops := d.Commit(); ops != nil {
+			t.Fatalf("frame %d sent %d bytes, want none", i, len(ops))
+		}
+	}
+}
+
+func TestOneChangeIsOneOperation(t *testing.T) {
+	var d Differ
+	m := newModel(t)
+	for _, text := range []string{"clicks: 1", "clicks: 2"} {
+		d.Begin(white)
+		for j := range 10 {
+			d.Text("row "+strconv.Itoa(j), 1, row(j), white)
+		}
+		d.Text(text, 1, row(11), white)
+		commit(t, &d, m)
+	}
+	if len(m.ops) != 1 || m.ops[opProps] != 1 {
+		t.Fatalf("operations %v, want a single opProps", m.ops)
+	}
+}
+
+// TestScrolledRowsKeepTheirViews checks that rows scrolling by only touch the
+// ones entering and leaving, even when as many leave as enter.
+func TestScrolledRowsKeepTheirViews(t *testing.T) {
+	var d Differ
+	m := newModel(t)
+	for first := range 3 {
+		d.Begin(white)
+		for j := first; j < first+30; j++ {
+			d.Text("row "+strconv.Itoa(j), 1, row(j), white)
+		}
+		commit(t, &d, m)
+	}
+	if n := m.ops[opProps] + m.ops[opCreate] + m.ops[opRemove] + m.ops[opMove]; n > 4 {
+		t.Fatalf("scrolling one row took operations %v", m.ops)
+	}
+}
+
+func TestReorderMovesFewViews(t *testing.T) {
+	var d Differ
+	m := newModel(t)
+	frame := func(ids ...int) {
+		d.Begin(white)
+		for _, id := range ids {
+			d.Button(&microui.Widget{Kind: microui.WidgetButton, ID: microui.ID(id), Rect: row(id)}, 1)
+		}
+		commit(t, &d, m)
+	}
+	frame(1, 2, 3, 4, 5, 6)
+	frame(2, 3, 4, 5, 6, 1)
+	if m.ops[opMove] != 1 {
+		t.Fatalf("first to last took %d moves, want 1", m.ops[opMove])
+	}
+	frame(1, 2, 3, 4, 5, 6)
+	if m.ops[opMove] != 1 {
+		t.Fatalf("last to first took %d moves, want 1", m.ops[opMove])
+	}
+	frame(1, 2, 3, 7, 4, 5, 6)
+	if m.ops[opMove] != 1 || m.ops[opCreate] != 1 {
+		t.Fatalf("inserting took %v, want one create and one move", m.ops)
+	}
+	frame(1, 3, 7, 4, 5, 6)
+	if m.ops[opMove] != 0 {
+		t.Fatalf("removing took %v, want no moves", m.ops)
+	}
+}
+
+func TestEvents(t *testing.T) {
+	var d Differ
+	m := newModel(t)
+	frame := func(scroll int, button bool) {
+		d.Begin(white)
+		d.Open(&microui.Widget{Kind: microui.WidgetScroll, ID: 7, Scroll: microui.Vec2{Y: scroll}})
+		if button {
+			d.Button(&microui.Widget{ID: 9}, 1)
+		}
+		d.Close()
+		commit(t, &d, m)
+	}
+	frame(0, true)
+	list, button := int32(1), int32(2)
+	if id, ok := d.Lookup(button); !ok || id != 9 {
+		t.Fatalf("Lookup(button) = %v, %v", id, ok)
+	}
+	// The user scrolls; the program adopts it: nothing to send back.
+	d.NoteScroll(list, 0, 50)
+	d.Begin(white)
+	d.Open(&microui.Widget{Kind: microui.WidgetScroll, ID: 7, Scroll: microui.Vec2{Y: 50}})
+	d.Button(&microui.Widget{ID: 9}, 1)
+	d.Close()
+	if ops := d.Commit(); ops != nil {
+		t.Fatal("a user's scroll was sent back")
+	}
+	// The program scrolls.
+	frame(10, true)
+	if m.ops[opProps] != 1 {
+		t.Fatalf("a program's scroll took %v", m.ops)
+	}
+	frame(10, false)
+	if _, ok := d.Lookup(button); ok {
+		t.Fatal("found a removed view")
+	}
+	for _, slot := range []int32{-1, 0, 99} {
+		if _, ok := d.Lookup(slot); ok {
+			t.Fatalf("found slot %d", slot)
+		}
+	}
+}
+
+func TestClip(t *testing.T) {
+	var d Differ
+	d.Begin(white)
+	d.SetClip(microui.Rect{X: 10, Y: 10, W: 50, H: 50})
+	d.Text("partly", 1, microui.Rect{X: 5, Y: 5, W: 100, H: 10}, white)
+	d.Text("outside", 1, microui.Rect{X: 100, Y: 100, W: 10, H: 10}, white)
+	d.SetClip(microui.Rect{W: 1 << 24, H: 1 << 24})
+	d.Text("whole", 1, microui.Rect{X: 5, Y: 5, W: 100, H: 10}, white)
+	d.Commit()
+	if len(d.prev) != 2 {
+		t.Fatalf("%d nodes, want 2", len(d.prev))
+	}
+	if got, want := d.prev[0].clip, (edges{5, 5, 45, 0}); got != want {
+		t.Fatalf("clip %v, want %v", got, want)
+	}
+	if got := d.prev[1].clip; got != (edges{}) {
+		t.Fatalf("clip %v, want none", got)
+	}
+}
+
+// benchFrame builds a screenful: 100 rows of a label and a button.
+func benchFrame(d *Differ, labels []string, first int) {
+	d.Begin(white)
+	d.Open(&microui.Widget{Kind: microui.WidgetScroll, ID: 1, Rect: microui.Rect{W: 400, H: 800}})
+	for i := first; i < first+100; i++ {
+		d.Text(labels[i], 1, row(i), white)
+		d.Button(&microui.Widget{Kind: microui.WidgetButton, ID: microui.ID(i + 2), Text: "Open", Rect: row(i)}, 1)
+	}
+	d.Close()
+}
+
+func benchLabels() []string {
+	s := make([]string, 1000)
+	for i := range s {
+		s[i] = "row " + strconv.Itoa(i)
+	}
+	return s
+}
+
+func BenchmarkIdle(b *testing.B) {
+	var d Differ
+	labels := benchLabels()
+	b.ReportAllocs()
+	for b.Loop() {
+		benchFrame(&d, labels, 0)
+		d.Commit()
+	}
+}
+
+func BenchmarkScroll(b *testing.B) {
+	var d Differ
+	labels := benchLabels()
+	b.ReportAllocs()
+	i := 0
+	for b.Loop() {
+		benchFrame(&d, labels, i%800)
+		d.Commit()
+		i++
+	}
+}
