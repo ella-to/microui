@@ -1,0 +1,177 @@
+package android
+
+/*
+#cgo LDFLAGS: -llog
+#include <stdlib.h>
+#include "jni_android.h"
+*/
+import "C"
+
+import (
+	"bytes"
+	"errors"
+	"log"
+	"sync"
+	"unicode/utf16"
+	"unsafe"
+
+	"ella.to/microui/renderer/internal/host"
+)
+
+// In a shared library Go does not run main by itself; the activity asks for it
+// through nativeStart once it exists.
+//
+//go:linkname mainMain main.main
+func mainMain()
+
+func init() {
+	// Android discards stderr. Send the log where logcat finds it.
+	log.SetFlags(0)
+	log.SetOutput(logcat{})
+}
+
+type logcat struct{}
+
+func (logcat) Write(p []byte) (int, error) {
+	s := C.CString(string(bytes.ReplaceAll(p, []byte{0}, nil)))
+	C.muiLog(s)
+	C.free(unsafe.Pointer(s))
+	return len(p), nil
+}
+
+// app is shared between main's goroutine, in Run, and the UI thread.
+var app struct {
+	sync.Mutex
+	running  bool         // main is
+	handler  host.Handler // set during Run
+	stop     chan struct{}
+	viewport *host.Event // latest, until a handler has seen it
+}
+
+type androidHost struct{}
+
+// New returns the host.
+func New() host.Host { return androidHost{} }
+
+// chars returns s as Java's UTF-16, for C to read during a call.
+func chars(s string) (*C.uint16_t, C.int) {
+	u := utf16.Encode([]rune(s))
+	if len(u) == 0 {
+		u = make([]uint16, 1)
+		return (*C.uint16_t)(unsafe.Pointer(&u[0])), 0
+	}
+	return (*C.uint16_t)(unsafe.Pointer(&u[0])), C.int(len(u))
+}
+
+func (androidHost) DefineFont(id int32, f host.Font) float64 {
+	p, n := chars(f.Family)
+	return float64(C.muiDefineFont(C.int32_t(id), C.double(f.Size), C.int(f.Weight), C.bool(f.Italic), p, n))
+}
+
+func (androidHost) TextWidth(font int32, s string) float64 {
+	p, n := chars(s)
+	return float64(C.muiTextWidth(C.int32_t(font), p, n))
+}
+
+func (androidHost) Apply(ops []byte) {
+	C.muiApply(unsafe.Pointer(unsafe.SliceData(ops)), C.int(len(ops)))
+}
+
+func (androidHost) RequestFrame() { C.muiRequestFrame() }
+
+func (androidHost) Run(h host.Handler) error {
+	app.Lock()
+	if app.handler != nil {
+		app.Unlock()
+		return errors.New("renderer: Run called twice")
+	}
+	app.handler = h
+	app.stop = make(chan struct{})
+	stop := app.stop
+	app.Unlock()
+
+	C.muiRequestFrame()
+	<-stop // the UI thread does the rest
+
+	app.Lock()
+	app.handler = nil
+	app.Unlock()
+	return nil
+}
+
+func (androidHost) Stop() {
+	app.Lock()
+	if app.stop != nil {
+		close(app.stop)
+		app.stop = nil
+	}
+	app.Unlock()
+	C.muiStop()
+}
+
+// current returns the handler, or nil outside Run.
+func current() host.Handler {
+	app.Lock()
+	defer app.Unlock()
+	return app.handler
+}
+
+// muiGoStart runs main, unless it already is: the process can outlive an
+// activity and be given a new one.
+//
+//export muiGoStart
+func muiGoStart() {
+	app.Lock()
+	defer app.Unlock()
+	if app.running {
+		return
+	}
+	app.running = true
+	go func() {
+		main := mainMain // the linker only knows its address later
+		main()
+		app.Lock()
+		app.running = false
+		app.Unlock()
+	}()
+}
+
+//export muiGoEvent
+func muiGoEvent(kind, slot C.int32_t, a, b, c, d, e, f C.float) {
+	ev := host.Event{
+		Kind: host.Kind(kind), Slot: int32(slot),
+		A: float32(a), B: float32(b), C: float32(c), D: float32(d), E: float32(e), F: float32(f),
+	}
+	app.Lock()
+	h := app.handler
+	if ev.Kind == host.Viewport {
+		// Kept even once delivered, for a main that calls Run again.
+		app.viewport = &ev
+	}
+	app.Unlock()
+	if h != nil {
+		h.Event(ev)
+	}
+}
+
+// seen is the handler that already knows the viewport. UI thread only.
+var seen host.Handler
+
+//export muiGoFrame
+func muiGoFrame() {
+	h := current()
+	if h == nil {
+		return
+	}
+	if seen != h {
+		seen = h
+		app.Lock()
+		v := app.viewport
+		app.Unlock()
+		h.Event(host.Event{Kind: host.Attach})
+		if v != nil {
+			h.Event(*v)
+		}
+	}
+	h.Frame()
+}

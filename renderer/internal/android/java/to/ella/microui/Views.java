@@ -1,0 +1,692 @@
+package to.ella.microui;
+
+import android.annotation.SuppressLint;
+import android.content.Context;
+import android.content.res.ColorStateList;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.drawable.Animatable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.StateListDrawable;
+import android.text.TextUtils;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.Button;
+import android.widget.HorizontalScrollView;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
+import java.nio.ByteBuffer;
+
+/** The views that stand for scene nodes. */
+final class Views {
+    private static final int FRAME = 1, CLIP = 1 << 1, TEXT = 1 << 2, FONT = 1 << 3, INK = 1 << 4;
+    private static final int FILL = 1 << 5, RADIUS = 1 << 6, STATE = 1 << 7, ICON = 1 << 8;
+    private static final int CONTENT = 1 << 9, SCROLL = 1 << 10;
+
+    private Views() {}
+
+    /** A view of a scene node. Views of removed nodes have slot -1. */
+    interface Node {
+        void setSlot(int slot);
+
+        /** Reads the properties in mask from ops. */
+        void props(int mask, ByteBuffer ops);
+    }
+
+    static View create(Context c, int kind, int slot) {
+        Node n;
+        switch (kind) {
+            case Host.KIND_SCROLL:
+                n = new Scroller(c);
+                break;
+            case Host.KIND_BUTTON:
+                n = new PushButton(c);
+                break;
+            case Host.KIND_BOX:
+                n = new Box(c);
+                break;
+            case Host.KIND_TEXT:
+                n = new Text(c);
+                break;
+            case Host.KIND_ICON:
+                n = new Icon(c);
+                break;
+            default:
+                // Unclipped groups do clip here: they cover their children
+                // anyway, and Android derives what accessibility services
+                // can see from it.
+                n = new Group(c);
+        }
+        n.setSlot(slot);
+        ((View) n).setLayoutParams(new Place());
+        return (View) n;
+    }
+
+    /** Converts layout units to the nearest pixel. */
+    static int px(int dp) {
+        return Math.round(dp * Host.density);
+    }
+
+    /** Where a view goes in its Group. Rounding edges, not sizes, leaves no gaps between views. */
+    static final class Place extends ViewGroup.LayoutParams {
+        int left, top, right, bottom;
+
+        Place() {
+            super(0, 0);
+        }
+
+        /** Reads a frame property, returning whether it changes the view's size in pixels. */
+        boolean read(ByteBuffer ops) {
+            int x = ops.getInt(), y = ops.getInt(), w = ops.getInt(), h = ops.getInt();
+            left = px(x);
+            top = px(y);
+            right = px(x + w);
+            bottom = px(y + h);
+            boolean resized = width != right - left || height != bottom - top;
+            width = right - left;
+            height = bottom - top;
+            return resized;
+        }
+    }
+
+    /** Moves v to its updated Place. */
+    private static void place(View v) {
+        v.requestLayout();
+    }
+
+    /** A container that puts each child where its Place says. */
+    static class Group extends ViewGroup implements Node {
+        int slot;
+
+        Group(Context c) {
+            super(c);
+        }
+
+        @Override
+        public void setSlot(int s) {
+            slot = s;
+        }
+
+        @Override
+        public void props(int mask, ByteBuffer ops) {
+            if ((mask & FRAME) != 0) {
+                ((Place) getLayoutParams()).read(ops);
+                place(this);
+            }
+        }
+
+        @Override
+        protected void onMeasure(int wSpec, int hSpec) {
+            for (int i = 0; i < getChildCount(); i++) {
+                View v = getChildAt(i);
+                Place p = (Place) v.getLayoutParams();
+                v.measure(
+                        MeasureSpec.makeMeasureSpec(p.width, MeasureSpec.EXACTLY),
+                        MeasureSpec.makeMeasureSpec(p.height, MeasureSpec.EXACTLY));
+            }
+            setMeasuredDimension(MeasureSpec.getSize(wSpec), MeasureSpec.getSize(hSpec));
+        }
+
+        @Override
+        protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            for (int i = 0; i < getChildCount(); i++) {
+                View v = getChildAt(i);
+                Place p = (Place) v.getLayoutParams();
+                v.layout(p.left, p.top, p.right, p.bottom);
+            }
+        }
+
+        private static final int[] here = new int[2], origin = new int[2];
+
+        /** Touches nothing else wanted go to Go as a pointer. */
+        @Override
+        @SuppressLint("ClickableViewAccessibility")
+        public boolean onTouchEvent(MotionEvent e) {
+            int kind;
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    kind = Host.EV_DOWN;
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    kind = Host.EV_MOVE;
+                    break;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    kind = Host.EV_UP;
+                    break;
+                default:
+                    return true;
+            }
+            getLocationInWindow(here);
+            Host.surface.getLocationInWindow(origin);
+            float x = e.getX() + here[0] - origin[0], y = e.getY() + here[1] - origin[1];
+            Host.nativeEvent(kind, 0, x / Host.density, y / Host.density, 1, 0, 0, 0);
+            return true;
+        }
+    }
+
+    /** The root. */
+    static final class Surface extends Group {
+        WindowInsets insets;
+
+        Surface(Context c) {
+            super(c);
+        }
+
+        @Override
+        protected void onSizeChanged(int w, int h, int oldW, int oldH) {
+            super.onSizeChanged(w, h, oldW, oldH);
+            Host.viewport();
+        }
+    }
+
+    /** The inside of a Scroller, as large as what is in it. */
+    static final class Content extends Group {
+        int width, height; // pixels
+
+        Content(Context c) {
+            super(c);
+        }
+
+        @Override
+        protected void onMeasure(int wSpec, int hSpec) {
+            super.onMeasure(wSpec, hSpec);
+            // Scroll views need a fling to be able to reach the far edge, and
+            // touches beyond short content to land somewhere.
+            View frame = (View) getParent();
+            View viewport = (View) frame.getParent();
+            setMeasuredDimension(
+                    Math.max(width, viewport.getMeasuredWidth()),
+                    Math.max(height, viewport.getMeasuredHeight()));
+        }
+    }
+
+    /**
+     * A native scroll view. Android scrolls vertically and horizontally with different views, so
+     * this is one inside the other.
+     */
+    static final class Scroller extends ScrollView implements Node {
+        private int slot;
+        final Content content;
+        private final Horizontal across;
+        private int wantX = -1, wantY = -1; // offset to apply once laid out
+
+        private final class Horizontal extends HorizontalScrollView {
+            Horizontal(Context c) {
+                super(c);
+            }
+
+            @Override
+            protected void measureChild(View v, int wSpec, int hSpec) {
+                int any = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
+                v.measure(any, any);
+            }
+
+            @Override
+            protected void measureChildWithMargins(View v, int w, int wu, int h, int hu) {
+                measureChild(v, w, h);
+            }
+
+            @Override
+            protected void onScrollChanged(int l, int t, int oldL, int oldT) {
+                super.onScrollChanged(l, t, oldL, oldT);
+                report();
+            }
+        }
+
+        Scroller(Context c) {
+            super(c);
+            content = new Content(c);
+            across = new Horizontal(c);
+            across.setHorizontalScrollBarEnabled(false);
+            across.setOverScrollMode(OVER_SCROLL_IF_CONTENT_SCROLLS);
+            across.addView(content, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
+            addView(across, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+            setOverScrollMode(OVER_SCROLL_IF_CONTENT_SCROLLS);
+            // Children focusing themselves must not scroll the view.
+            setDescendantFocusability(FOCUS_BEFORE_DESCENDANTS);
+        }
+
+        @Override
+        public void setSlot(int s) {
+            slot = s;
+        }
+
+        private boolean applying;
+
+        @Override
+        public void props(int mask, ByteBuffer ops) {
+            if ((mask & FRAME) != 0) {
+                ((Place) getLayoutParams()).read(ops);
+                place(this);
+            }
+            if ((mask & CONTENT) != 0) {
+                content.width = px(ops.getInt());
+                content.height = px(ops.getInt());
+                content.requestLayout();
+            }
+            if ((mask & SCROLL) != 0) {
+                wantX = px(ops.getInt());
+                wantY = px(ops.getInt());
+                requestLayout(); // content may not be that large yet
+            }
+        }
+
+        @Override
+        protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            super.onLayout(changed, l, t, r, b);
+            if (wantY >= 0) {
+                int x = wantX, y = wantY;
+                wantX = wantY = -1;
+                // Go asked for this offset; only tell it if it did not get it.
+                applying = true;
+                across.scrollTo(x, 0);
+                scrollTo(0, y);
+                applying = false;
+                if (across.getScrollX() != x || getScrollY() != y) {
+                    report();
+                }
+            }
+        }
+
+        @Override
+        protected void onScrollChanged(int l, int t, int oldL, int oldT) {
+            super.onScrollChanged(l, t, oldL, oldT);
+            report();
+        }
+
+        private void report() {
+            if (slot > 0 && !applying && wantY < 0) {
+                Host.nativeEvent(
+                        Host.EV_SCROLL, slot, across.getScrollX() / Host.density,
+                        getScrollY() / Host.density, 0, 0, 0, 0);
+            }
+        }
+
+        // Containers may nest, so let an inner list take the drags that start on it.
+        @Override
+        public boolean onInterceptTouchEvent(MotionEvent e) {
+            if (e.getActionMasked() == MotionEvent.ACTION_DOWN && canScrollVertically(1) | canScrollVertically(-1)) {
+                getParent().requestDisallowInterceptTouchEvent(true);
+            }
+            return super.onInterceptTouchEvent(e);
+        }
+    }
+
+    /** A filled rectangle. */
+    static final class Box extends View implements Node {
+        Box(Context c) {
+            super(c);
+        }
+
+        @Override
+        public void setSlot(int s) {}
+
+        @Override
+        public void props(int mask, ByteBuffer ops) {
+            if ((mask & FRAME) != 0) {
+                ((Place) getLayoutParams()).read(ops);
+                place(this);
+            }
+            if ((mask & INK) != 0) {
+                setBackgroundColor(ops.getInt());
+            }
+        }
+    }
+
+    /** A view that may be partly clipped off. */
+    private abstract static class Clipped extends View implements Node {
+        final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private int l, t, r, b;
+
+        Clipped(Context c) {
+            super(c);
+        }
+
+        @Override
+        public void setSlot(int s) {}
+
+        void readFrame(ByteBuffer ops) {
+            ((Place) getLayoutParams()).read(ops);
+            place(this);
+        }
+
+        void readClip(ByteBuffer ops) {
+            l = px(ops.getInt());
+            t = px(ops.getInt());
+            r = px(ops.getInt());
+            b = px(ops.getInt());
+        }
+
+        /** Clips the canvas, if need be. */
+        void clip(Canvas c) {
+            if ((l | t | r | b) != 0) {
+                c.clipRect(l, t, getWidth() - r, getHeight() - b);
+            }
+        }
+    }
+
+    /** A line of text. Far lighter than a TextView, and drawn by the Paint that measured it. */
+    static final class Text extends Clipped {
+        private String text = "";
+        private Host.Font font;
+
+        Text(Context c) {
+            super(c);
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
+        }
+
+        @Override
+        public void props(int mask, ByteBuffer ops) {
+            if ((mask & FRAME) != 0) {
+                readFrame(ops);
+            }
+            if ((mask & CLIP) != 0) {
+                readClip(ops);
+            }
+            if ((mask & TEXT) != 0) {
+                text = Host.readText(ops);
+                setContentDescription(text);
+            }
+            if ((mask & FONT) != 0) {
+                font = Host.readFont(ops);
+                paint.set(font.paint);
+                paint.setColor(ink);
+            }
+            if ((mask & INK) != 0) {
+                paint.setColor(ink = ops.getInt());
+            }
+            invalidate();
+        }
+
+        private int ink;
+
+        @Override
+        protected void onDraw(Canvas c) {
+            clip(c);
+            c.drawText(text, 0, font.ascent, paint);
+        }
+
+        @Override
+        public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
+            super.onInitializeAccessibilityNodeInfo(info);
+            info.setClassName("android.widget.TextView");
+            info.setText(text);
+        }
+    }
+
+    /** A built-in icon. */
+    static final class Icon extends Clipped {
+        private int icon;
+
+        Icon(Context c) {
+            super(c);
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+            paint.setStrokeWidth(2);
+        }
+
+        @Override
+        public void props(int mask, ByteBuffer ops) {
+            if ((mask & FRAME) != 0) {
+                readFrame(ops);
+            }
+            if ((mask & CLIP) != 0) {
+                readClip(ops);
+            }
+            if ((mask & INK) != 0) {
+                paint.setColor(ops.getInt());
+            }
+            if ((mask & ICON) != 0) {
+                icon = ops.getInt();
+                path.rewind();
+                paint.setStyle(Paint.Style.STROKE);
+                switch (icon) { // in a 24 by 24 box
+                    case 1: // close
+                        path.moveTo(7, 7);
+                        path.lineTo(17, 17);
+                        path.moveTo(17, 7);
+                        path.lineTo(7, 17);
+                        break;
+                    case 2: // check
+                        path.moveTo(6, 12.5f);
+                        path.lineTo(10.5f, 17);
+                        path.lineTo(18, 8);
+                        break;
+                    case 3: // collapsed
+                        path.moveTo(9, 6.5f);
+                        path.lineTo(16, 12);
+                        path.lineTo(9, 17.5f);
+                        path.close();
+                        paint.setStyle(Paint.Style.FILL_AND_STROKE);
+                        break;
+                    case 4: // expanded
+                        path.moveTo(6.5f, 9);
+                        path.lineTo(17.5f, 9);
+                        path.lineTo(12, 16);
+                        path.close();
+                        paint.setStyle(Paint.Style.FILL_AND_STROKE);
+                        break;
+                }
+            }
+            invalidate();
+        }
+
+        private final Path path = new Path();
+
+        @Override
+        protected void onDraw(Canvas c) {
+            clip(c);
+            float s = Math.min(getWidth(), getHeight()) / 24f;
+            c.translate((getWidth() - 24 * s) / 2, (getHeight() - 24 * s) / 2);
+            c.scale(s, s);
+            c.drawPath(path, paint);
+        }
+    }
+
+    /** A push button. */
+    static final class PushButton extends Button implements Node {
+        private int slot, ink, fill, hover, press, line, radius, state;
+        private Host.Font font;
+        private boolean themed; // as styled so far
+        private boolean styled;
+        private Drawable spinner;
+
+        PushButton(Context c) {
+            super(c);
+            setOnClickListener(
+                    v -> {
+                        if (slot < 0 || loading()) {
+                            return;
+                        }
+                        int[] here = new int[2], origin = new int[2];
+                        getLocationInWindow(here);
+                        Host.surface.getLocationInWindow(origin);
+                        Host.nativeEvent(
+                                Host.EV_ACTION, slot,
+                                (here[0] - origin[0] + touchX) / Host.density,
+                                (here[1] - origin[1] + touchY) / Host.density, 1, 0, 0, 0);
+                    });
+        }
+
+        private float touchX, touchY;
+
+        @Override
+        @SuppressLint("ClickableViewAccessibility")
+        public boolean onTouchEvent(MotionEvent e) {
+            if (loading()) {
+                return true; // swallow the press
+            }
+            touchX = e.getX();
+            touchY = e.getY();
+            return super.onTouchEvent(e);
+        }
+
+        private boolean loading() {
+            return (state & Host.LOADING) != 0;
+        }
+
+        @Override
+        public void setSlot(int s) {
+            slot = s;
+        }
+
+        @Override
+        public void props(int mask, ByteBuffer ops) {
+            if ((mask & FRAME) != 0) {
+                if (((Place) getLayoutParams()).read(ops)) {
+                    mask |= RADIUS << 16; // a pill's corners depend on its size
+                }
+                place(this);
+            }
+            if ((mask & TEXT) != 0) {
+                setText(Host.readText(ops));
+            }
+            if ((mask & FONT) != 0) {
+                font = Host.readFont(ops);
+            }
+            if ((mask & INK) != 0) {
+                ink = ops.getInt();
+            }
+            if ((mask & FILL) != 0) {
+                fill = ops.getInt();
+                hover = ops.getInt();
+                press = ops.getInt();
+                line = ops.getInt();
+            }
+            if ((mask & RADIUS) != 0) {
+                radius = ops.getInt();
+            }
+            if ((mask & STATE) != 0) {
+                state = ops.getInt();
+            }
+            restyle(mask);
+        }
+
+        private void restyle(int mask) {
+            boolean want = (state & Host.PLATFORM_LOOK) == 0;
+            boolean all = !styled || want != themed;
+            styled = true;
+            themed = want;
+
+            setEnabled((state & Host.DISABLED) == 0);
+            if (all) {
+                if (themed) {
+                    setAllCaps(false);
+                    setMinWidth(0);
+                    setMinHeight(0);
+                    setMinimumWidth(0);
+                    setMinimumHeight(0);
+                    setStateListAnimator(null); // no shadow
+                    setElevation(0);
+                    setMaxLines(1);
+                    setEllipsize(TextUtils.TruncateAt.END);
+                    setIncludeFontPadding(false);
+                } else {
+                    // What a Button made from scratch would have.
+                    Button b = new Button(getContext());
+                    setBackground(b.getBackground());
+                    setTextColor(b.getTextColors());
+                    setTypeface(b.getTypeface());
+                    setTextSize(TypedValue.COMPLEX_UNIT_PX, b.getTextSize());
+                    setTransformationMethod(b.getTransformationMethod());
+                    setStateListAnimator(b.getStateListAnimator());
+                    setElevation(b.getElevation());
+                    setAlpha(1);
+                }
+            }
+            if (themed) {
+                if (all || (mask & (FILL | RADIUS | RADIUS << 16)) != 0) {
+                    setBackground(background());
+                }
+                if (all || (mask & FONT) != 0) {
+                    setTypeface(font.paint.getTypeface());
+                    setTextSize(TypedValue.COMPLEX_UNIT_PX, font.paint.getTextSize());
+                }
+                setTextColor(ink);
+                setAlpha(isEnabled() ? 1 : 0.45f);
+            }
+            int h = (state & Host.CENTER) != 0 ? Gravity.CENTER_HORIZONTAL
+                    : (state & Host.RIGHT) != 0 ? Gravity.RIGHT : Gravity.LEFT;
+            setGravity(h | Gravity.CENTER_VERTICAL);
+
+            if (loading() && spinner == null) {
+                // The platform's own animation, which runs on the render thread.
+                spinner = new ProgressBar(getContext()).getIndeterminateDrawable().mutate();
+                int size = px(20);
+                spinner.setBounds(0, 0, size, size);
+                spinner.setCallback(this);
+                ((Animatable) spinner).start();
+            } else if (!loading() && spinner != null) {
+                ((Animatable) spinner).stop();
+                spinner.setCallback(null);
+                spinner = null;
+            }
+            if (spinner != null) {
+                spinner.setTint(themed ? ink : getCurrentTextColor());
+            }
+            padForSpinner();
+            invalidate();
+        }
+
+        /** Makes room for the spinner, so that it and the text are aligned as one. */
+        private void padForSpinner() {
+            int pad = px(12), room = spinner == null ? 0 : px(20) + (getText().length() > 0 ? px(8) : 0);
+            setPadding(pad + room, 0, pad, 0);
+        }
+
+        @Override
+        protected boolean verifyDrawable(Drawable d) {
+            return d == spinner || super.verifyDrawable(d);
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            super.onDraw(c);
+            if (spinner == null) {
+                return;
+            }
+            float text = Math.min(getPaint().measureText(getText().toString()), getWidth() - getPaddingLeft() - getPaddingRight());
+            float x = getPaddingLeft(); // of the text
+            float space = getWidth() - getPaddingLeft() - getPaddingRight();
+            if ((state & Host.CENTER) != 0) {
+                x += (space - text) / 2;
+            } else if ((state & Host.RIGHT) != 0) {
+                x += space - text;
+            }
+            int room = getPaddingLeft() - px(12);
+            c.save();
+            // A TextView scrolls to align its text, which is not for us.
+            c.translate(getScrollX() + x - room, getScrollY() + (getHeight() - px(20)) / 2f);
+            spinner.draw(c);
+            c.restore();
+        }
+
+        private Drawable background() {
+            StateListDrawable s = new StateListDrawable();
+            s.addState(new int[] {android.R.attr.state_hovered}, shape(hover));
+            s.addState(new int[] {}, shape(fill));
+            return new RippleDrawable(ColorStateList.valueOf(press), s, shape(0xff000000));
+        }
+
+        private GradientDrawable shape(int color) {
+            Place p = (Place) getLayoutParams();
+            GradientDrawable g = new GradientDrawable();
+            g.setColor(color);
+            g.setCornerRadius(Math.min(px(radius), Math.min(p.width, p.height) / 2f));
+            if (line >>> 24 != 0) {
+                g.setStroke(px(1), line);
+            }
+            return g;
+        }
+    }
+}

@@ -1,0 +1,268 @@
+package to.ella.microui;
+
+import android.app.Activity;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Typeface;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Choreographer;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * The Android side of the native renderer: owns the surface and applies the batches that package
+ * scene encodes. See scene.go for the wire format and host.go for the event kinds; the numbers
+ * here must match. Runs on the UI thread, except as noted.
+ */
+final class Host {
+    static final int EV_ATTACH = 1, EV_VIEWPORT = 2, EV_ACTION = 3, EV_SCROLL = 4;
+    static final int EV_MOVE = 5, EV_DOWN = 6, EV_UP = 7;
+
+    static final int KIND_SCROLL = 3, KIND_BUTTON = 4;
+    static final int KIND_BOX = 5, KIND_TEXT = 6, KIND_ICON = 7;
+
+    static final int LOADING = 1, DISABLED = 2, PLATFORM_LOOK = 4, CENTER = 8, RIGHT = 16;
+
+    /** A font and its position in a line. Sizes are in pixels. */
+    static final class Font {
+        Paint paint;
+        float ascent; // positive
+    }
+
+    private static final Handler main = new Handler(Looper.getMainLooper());
+    private static final AtomicBoolean framePending = new AtomicBoolean();
+    private static final ArrayList<Font> fonts = new ArrayList<>();
+
+    static Activity activity;
+    static Views.Surface surface;
+    static float density = 1;
+
+    /** Views by slot. Slot 0 is the surface. */
+    private static final ArrayList<View> views = new ArrayList<>();
+
+    private Host() {}
+
+    static native void nativeStart();
+
+    static native void nativeEvent(
+            int kind, int slot, float a, float b, float c, float d, float e, float f);
+
+    static native void nativeFrame();
+
+    // ---- life cycle -------------------------------------------------------------------------
+
+    static void attach(Activity a) {
+        activity = a;
+        Window w = a.getWindow();
+        w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+        w.setStatusBarColor(Color.TRANSPARENT);
+        w.setNavigationBarColor(Color.TRANSPARENT);
+        if (Build.VERSION.SDK_INT >= 30) {
+            w.setDecorFitsSystemWindows(false);
+        } else {
+            w.getDecorView()
+                    .setSystemUiVisibility(
+                            View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        }
+        surface = new Views.Surface(a);
+        views.clear();
+        views.add(surface);
+        nativeEvent(EV_ATTACH, 0, 0, 0, 0, 0, 0, 0);
+        a.setContentView(
+                surface,
+                new ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        surface.setOnApplyWindowInsetsListener(
+                (v, insets) -> {
+                    ((Views.Surface) v).insets = insets;
+                    viewport();
+                    return insets;
+                });
+        nativeStart();
+        requestFrame();
+    }
+
+    static void detach(Activity a) {
+        if (activity == a) {
+            activity = null;
+        }
+    }
+
+    /** Reports the surface's size and safe area. */
+    static void viewport() {
+        if (surface == null || surface.getWidth() == 0) {
+            return;
+        }
+        density = surface.getResources().getDisplayMetrics().density;
+        int l = 0, t = 0, r = 0, b = 0;
+        WindowInsets in = surface.insets;
+        if (in != null && Build.VERSION.SDK_INT >= 30) {
+            android.graphics.Insets i =
+                    in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            l = i.left;
+            t = i.top;
+            r = i.right;
+            b = i.bottom;
+        } else if (in != null) {
+            l = in.getSystemWindowInsetLeft();
+            t = in.getSystemWindowInsetTop();
+            r = in.getSystemWindowInsetRight();
+            b = in.getSystemWindowInsetBottom();
+        }
+        nativeEvent(
+                EV_VIEWPORT, 0, surface.getWidth() / density, surface.getHeight() / density,
+                t / density, r / density, b / density, l / density);
+    }
+
+    /** Safe from any thread. */
+    static void stop() {
+        main.post(
+                () -> {
+                    if (activity != null) {
+                        activity.finish();
+                    }
+                });
+    }
+
+    // ---- frames -----------------------------------------------------------------------------
+
+    private static final Choreographer.FrameCallback onFrame =
+            time -> {
+                framePending.set(false);
+                if (activity != null) {
+                    nativeFrame();
+                }
+            };
+
+    /** Safe from any thread. */
+    static void requestFrame() {
+        if (!framePending.compareAndSet(false, true)) {
+            return;
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            Choreographer.getInstance().postFrameCallback(onFrame);
+        } else {
+            main.post(() -> Choreographer.getInstance().postFrameCallback(onFrame));
+        }
+    }
+
+    // ---- text -------------------------------------------------------------------------------
+
+    static float defineFont(int id, float size, int weight, boolean italic, String family) {
+        density = activity.getResources().getDisplayMetrics().density;
+        Typeface face = family.isEmpty() ? Typeface.DEFAULT : Typeface.create(family, Typeface.NORMAL);
+        if (Build.VERSION.SDK_INT >= 28) {
+            face = Typeface.create(face, weight, italic);
+        } else {
+            int style = (weight >= 600 ? Typeface.BOLD : 0) | (italic ? Typeface.ITALIC : 0);
+            face = Typeface.create(face, style);
+        }
+        Font f = new Font();
+        f.paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
+        f.paint.setTypeface(face);
+        f.paint.setTextSize(size * density);
+        Paint.FontMetrics m = f.paint.getFontMetrics();
+        f.ascent = -m.ascent;
+        while (fonts.size() <= id) {
+            fonts.add(f);
+        }
+        fonts.set(id, f);
+        return (m.descent - m.ascent) / density;
+    }
+
+    static float textWidth(int font, String s) {
+        return fonts.get(font).paint.measureText(s) / density;
+    }
+
+    // ---- batches ----------------------------------------------------------------------------
+
+    static void apply(ByteBuffer ops) {
+        ops.order(ByteOrder.LITTLE_ENDIAN);
+        while (ops.hasRemaining()) {
+            int w = ops.getInt(), slot = w >>> 8;
+            switch (w & 255) {
+                case 1: { // create
+                    int k = ops.getInt();
+                    View v = Views.create(activity, k & 255, slot);
+                    while (views.size() <= slot) {
+                        views.add(null);
+                    }
+                    views.set(slot, v);
+                    body(views.get(k >>> 8)).addView(v);
+                    break;
+                }
+                case 2: { // remove
+                    View v = views.set(slot, null);
+                    ((Views.Node) v).setSlot(-1);
+                    ((ViewGroup) v.getParent()).removeView(v);
+                    break;
+                }
+                case 3: { // move
+                    int before = ops.getInt();
+                    View v = views.get(slot);
+                    ViewGroup parent = (ViewGroup) v.getParent();
+                    parent.removeView(v);
+                    parent.addView(
+                            v, before == 0 ? -1 : parent.indexOfChild(views.get(before)));
+                    break;
+                }
+                case 4: // properties
+                    ((Views.Node) views.get(slot)).props(ops.getInt(), ops);
+                    break;
+                case 5:
+                    setBackground(ops.getInt());
+                    break;
+                default:
+                    throw new IllegalStateException("microui: bad batch");
+            }
+        }
+    }
+
+    /** Returns the view that holds v's children. */
+    private static ViewGroup body(View v) {
+        return v instanceof Views.Scroller ? ((Views.Scroller) v).content : (ViewGroup) v;
+    }
+
+    static String readText(ByteBuffer ops) {
+        int n = ops.getInt();
+        byte[] b = new byte[n];
+        ops.get(b);
+        ops.position(ops.position() + (-n & 3));
+        return new String(b, StandardCharsets.UTF_8);
+    }
+
+    static Font readFont(ByteBuffer ops) {
+        return fonts.get(ops.getInt());
+    }
+
+    private static void setBackground(int c) {
+        surface.setBackgroundColor(c);
+        // Have the status bar's icons contrast with it.
+        boolean light = Color.red(c) * 3 + Color.green(c) * 6 + Color.blue(c) > 1275;
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController bars = activity.getWindow().getInsetsController();
+            int mask =
+                    WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                            | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            if (bars != null) {
+                bars.setSystemBarsAppearance(light ? mask : 0, mask);
+            }
+        } else {
+            int flags = surface.getSystemUiVisibility() & ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            surface.setSystemUiVisibility(light ? flags | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR : flags);
+        }
+    }
+}
