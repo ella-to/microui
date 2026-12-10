@@ -94,6 +94,12 @@ type Driver interface {
 	Close() error
 }
 
+// SafeAreaer is an optional Driver extension reporting how much of the
+// surface system chrome covers (see microui.Context.SafeArea).
+type SafeAreaer interface {
+	SafeArea() microui.Insets
+}
+
 // Waker is an optional Driver extension. Run selects on the returned channel
 // alongside its frame ticker, so a driver that signals it whenever input
 // arrives gets an immediate redraw instead of waiting for the next tick.
@@ -209,6 +215,24 @@ func Run(d Driver, ui func(ctx *microui.Context), opts ...RunOption) error {
 		cfg.setup(mu)
 	}
 
+	// frame runs one whole frame, unless the user asked to quit.
+	frame := func() (quit bool) {
+		if d.Poll(mu) {
+			return true
+		}
+		w, h := d.Size()
+		var safe microui.Insets
+		if s, ok := d.(SafeAreaer); ok {
+			safe = s.SafeArea()
+		}
+		mu.InputViewport(w, h, safe)
+		mu.Begin()
+		ui(mu)
+		mu.End()
+		Paint(d, mu, d.Background())
+		return false
+	}
+
 	var wake <-chan struct{}
 	if w, ok := d.(Waker); ok {
 		wake = w.Wake()
@@ -217,16 +241,12 @@ func Run(d Driver, ui func(ctx *microui.Context), opts ...RunOption) error {
 	defer ticker.Stop()
 
 	for cfg.ctx.Err() == nil {
-		if d.Poll(mu) {
+		if frame() {
 			if e, ok := d.(Errer); ok {
 				return e.Err()
 			}
 			return nil
 		}
-		mu.Begin()
-		ui(mu)
-		mu.End()
-		Paint(d, mu, d.Background())
 
 		select {
 		case <-ticker.C:

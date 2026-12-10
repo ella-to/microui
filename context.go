@@ -117,6 +117,9 @@ type Context struct {
 	keyDown      Key
 	keyPressed   Key
 	inputText    string
+	viewport     Rect
+	safeArea     Insets
+	frameWanted  bool
 }
 
 // New allocates and initializes a Context with the default style.
@@ -147,6 +150,7 @@ func (c *Context) Begin() {
 	}
 	c.commandList = c.commandList[:0]
 	c.rootList = c.rootList[:0]
+	c.frameWanted = false
 	c.scrollTarget = nil
 	c.hoverRoot = c.nextHoverRoot
 	c.nextHoverRoot = nil
