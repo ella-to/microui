@@ -38,6 +38,7 @@ type textEdit struct {
 	cursor int  // rune index of the insertion point
 	anchor int  // other end of the selection; == cursor when none
 	scroll int  // text units scrolled off the left edge (the top, if multi-line)
+	goal   int  // column vertical movement keeps to, plus one; 0 is none
 	drag   bool // a mouse selection drag is in progress
 
 	// double-click tracking, in wall-clock time (see now).
@@ -142,6 +143,8 @@ type Context struct {
 	widgetView   Rect // what is really visible of the innermost container
 	widgetShift  Vec2 // scroll offset applied to mousePos
 	actions      []ID // activated widgets, consumed by their controls
+
+	textLines []textLine // scratch for wrapText
 
 	viewport    Rect
 	safeArea    Insets

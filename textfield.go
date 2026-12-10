@@ -158,7 +158,9 @@ func (e *textEdit) clampTo(n int) {
 func (e *textEdit) replaceSel(s, ins string) string {
 	lo, hi := e.selMin(), e.selMax()
 	out := s[:runeOffset(s, lo)] + ins + s[runeOffset(s, hi):]
-	e.cursor = lo + utf8.RuneCountInString(ins)
+	// Stray bytes of invalid UTF-8 can join into a rune, leaving fewer than
+	// the parts had.
+	e.cursor = min(lo+utf8.RuneCountInString(ins), utf8.RuneCountInString(out))
 	e.anchor = e.cursor
 	return out
 }
@@ -415,6 +417,9 @@ func (c *Context) TextboxRaw(buf *string, id ID, r Rect, opt Option) Result {
 
 // textField edits buf with whatever kind of field suits it.
 func (c *Context) textField(buf *string, id ID, r Rect, f *TextField) Result {
+	if f.Multiline {
+		return c.drawTextarea(buf, id, r, f)
+	}
 	return c.drawTextbox(buf, id, r, f)
 }
 
