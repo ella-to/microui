@@ -227,6 +227,8 @@ const (
 	// OptPassword makes a textbox display PasswordMask in place of every rune
 	// while still editing the real value.
 	OptPassword
+	// OptLoading makes a button show a spinner and ignore presses.
+	OptLoading
 )
 
 // has reports whether opt contains flag.
@@ -277,6 +279,10 @@ const (
 // PasswordMask is the rune drawn per input rune by textboxes with
 // OptPassword. It defaults to '*' so even ASCII-only backends render it.
 var PasswordMask = '*'
+
+// SpinnerFrames are the glyphs a loading button cycles through on renderers
+// without a native spinner. They default to ASCII so any backend renders them.
+var SpinnerFrames = []string{"|", "/", "-", "\\"}
 
 // Style holds the colors and metrics used to lay out and draw controls.
 type Style struct {

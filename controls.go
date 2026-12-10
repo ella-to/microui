@@ -217,6 +217,10 @@ func (c *Context) ButtonEx(label string, icon Icon, opt Option) Result {
 		id = c.idFromIcon(icon)
 	}
 	r := c.LayoutNext()
+	if opt.has(OptLoading) {
+		c.drawLoadingButton(id, label, r, opt)
+		return 0
+	}
 	c.UpdateControl(id, r, opt)
 	if c.clicked(id) {
 		res |= ResSubmit
@@ -229,6 +233,69 @@ func (c *Context) ButtonEx(label string, icon Icon, opt Option) Result {
 		c.DrawIcon(icon, r, c.Style.Colors[ColorText])
 	}
 	return res
+}
+
+// ButtonLoading draws a button that, while loading is true, shows a spinner and
+// ignores presses:
+//
+//	if ctx.ButtonLoading("Save", app.saving).Submitted() {
+//	    app.startSaving()
+//	}
+func (c *Context) ButtonLoading(label string, loading bool) Result {
+	opt := OptAlignCenter
+	if loading {
+		opt |= OptLoading
+	}
+	return c.ButtonEx(label, 0, opt)
+}
+
+// spinnerPeriod is how long each of SpinnerFrames shows.
+const spinnerPeriod = 100 * time.Millisecond
+
+// drawLoadingButton draws a button in its loading state: never hovered or
+// focused, with a spinner ahead of the label.
+func (c *Context) drawLoadingButton(id ID, label string, r Rect, opt Option) {
+	if c.focus == id {
+		c.SetFocus(0)
+	}
+	if !opt.has(OptNoFrame) {
+		c.DrawFrame(c, r, ColorButton)
+	}
+	c.RequestFrame()
+	if len(SpinnerFrames) == 0 {
+		c.DrawControlText(label, r, ColorText, opt)
+		return
+	}
+	// The spinner and label are separate commands, so nothing is concatenated
+	// (or allocated) per frame, and the widest glyph sets the spacing so the
+	// label holds still.
+	font := c.Style.Font
+	glyph := SpinnerFrames[int(now().UnixMilli()/spinnerPeriod.Milliseconds())%len(SpinnerFrames)]
+	gw := 0
+	for _, f := range SpinnerFrames {
+		gw = max(gw, c.TextWidth(font, f))
+	}
+	tw := 0
+	if label != "" {
+		gw += c.TextWidth(font, " ")
+		tw = c.TextWidth(font, label)
+	}
+	pad := c.Style.Padding
+	x := r.X + pad
+	switch {
+	case opt.has(OptAlignCenter):
+		x = max(x, r.X+(r.W-gw-tw)/2)
+	case opt.has(OptAlignRight):
+		x = max(x, r.X+r.W-pad-gw-tw)
+	}
+	y := r.Y + (r.H-c.TextHeight(font))/2
+	color := c.Style.Colors[ColorText]
+	c.PushClipRect(r)
+	c.DrawText(font, glyph, Vec2{X: x, Y: y}, color)
+	if label != "" {
+		c.DrawText(font, label, Vec2{X: x + gw, Y: y}, color)
+	}
+	c.PopClipRect()
 }
 
 // Checkbox draws a labelled checkbox bound to state. The result is Changed on

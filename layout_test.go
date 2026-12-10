@@ -2,6 +2,7 @@ package microui
 
 import (
 	"testing"
+	"time"
 )
 
 // layoutCtx is a context whose style makes sums easy: no padding, spacing 10.
@@ -161,5 +162,85 @@ func TestLineSpacing(t *testing.T) {
 		if c.Style.Spacing != 10 {
 			t.Error("Text changed Style.Spacing")
 		}
+	}
+}
+
+func texts(c *Context) []string {
+	var s []string
+	for cmd := range c.Commands() {
+		if cmd.Type == CommandText {
+			s = append(s, cmd.Str)
+		}
+	}
+	return s
+}
+
+func TestButtonLoadingDrawn(t *testing.T) {
+	clock := time.UnixMilli(0)
+	now = func() time.Time { return clock }
+	defer func() { now = time.Now }()
+
+	c := layoutCtx()
+	loading, presses := false, 0
+	var at Rect
+	frame := func() {
+		screen(c, func() {
+			if c.ButtonLoading("Save", loading).Submitted() {
+				presses++
+			}
+			at = c.LastRect
+		})
+	}
+	click := func() {
+		p := at.Center()
+		c.InputMouseMove(p.X, p.Y)
+		frame()
+		frame()
+		c.InputMouseDown(p.X, p.Y, MouseLeft)
+		frame()
+		c.InputMouseUp(p.X, p.Y, MouseLeft)
+		frame()
+	}
+	frame()
+	click()
+	if presses != 1 {
+		t.Fatalf("%d presses, want 1", presses)
+	}
+	if c.FrameRequested() {
+		t.Error("an idle button wants frames")
+	}
+
+	loading = true
+	click()
+	if presses != 1 {
+		t.Error("pressed while loading")
+	}
+	if !c.FrameRequested() {
+		t.Error("a spinner does not ask for frames")
+	}
+	first := texts(c)
+	if len(first) != 2 || first[0] != "|" || first[1] != "Save" {
+		t.Fatalf("drew %q, want a spinner and the label", first)
+	}
+	clock = clock.Add(spinnerPeriod)
+	frame()
+	if got := texts(c); got[0] != "/" {
+		t.Errorf("spinner shows %q after one period, want /", got[0])
+	}
+
+	loading = false
+	click()
+	if presses != 2 {
+		t.Errorf("%d presses, want it usable again after loading", presses)
+	}
+}
+
+func TestButtonLoadingDoesNotAllocate(t *testing.T) {
+	c := layoutCtx()
+	ui := func() { c.ButtonLoading("Save", true) }
+	frame := func() { screen(c, ui) }
+	frame()
+	if n := testing.AllocsPerRun(100, frame); n != 0 {
+		t.Errorf("%v allocations per frame", n)
 	}
 }
