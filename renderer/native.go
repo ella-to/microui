@@ -235,6 +235,7 @@ func (n *Native) Close() error { return nil }
 type nativeEvent struct {
 	kind host.Kind // 0 is a step
 	id   microui.ID
+	slot int32 // the view that reported it
 	x, y int
 	text string
 }
@@ -269,9 +270,17 @@ loop:
 			ctx.InputAction(e.id)
 			break loop
 		case host.Edit:
+			// The scene learns of it along with the UI, not when it happened:
+			// a frame in between would take the old value for a correction.
+			if id, _ := n.scene.Lookup(e.slot); id == e.id {
+				n.scene.NoteEdit(e.slot, e.text)
+			}
 			ctx.InputEdit(e.id, e.text)
 			break loop
 		case host.Focus:
+			if id, _ := n.scene.Lookup(e.slot); id == e.id {
+				n.scene.NoteFocus(e.slot, e.x != 0)
+			}
 			ctx.InputFocus(e.id, e.x != 0)
 		default:
 			break loop
@@ -291,7 +300,7 @@ func (h nativeHandler) Frame()             { h.n.tick() }
 func (n *Native) event(e host.Event) {
 	x, y := int(math.Floor(float64(e.A))), int(math.Floor(float64(e.B)))
 	touch := e.C != 0
-	ev := nativeEvent{kind: e.Kind, x: x, y: y}
+	ev := nativeEvent{kind: e.Kind, slot: e.Slot, x: x, y: y}
 	var step nativeEvent
 	// A finger leaves nothing hovered behind.
 	away := nativeEvent{kind: host.Move, x: -1 << 20, y: -1 << 20}
@@ -323,7 +332,6 @@ func (n *Native) event(e host.Event) {
 		if !ok {
 			return
 		}
-		n.scene.NoteEdit(e.Slot, e.Text)
 		ev.id, ev.text = id, e.Text
 		// The second frame shows what the first did in response, so a program
 		// that amends the edit does so before anyone sees it.
@@ -335,7 +343,6 @@ func (n *Native) event(e host.Event) {
 		if !ok {
 			return
 		}
-		n.scene.NoteFocus(e.Slot, x != 0)
 		ev.id = id
 		n.queue = append(n.queue, ev)
 	case host.Scroll:

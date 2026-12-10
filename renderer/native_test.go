@@ -428,6 +428,17 @@ func TestNativeTextField(t *testing.T) {
 		if f.applied != 0 {
 			t.Fatalf("the user's own typing was sent back in %d batches", f.applied)
 		}
+		// Nor is it when other input is ahead of it in the queue, so that a
+		// frame runs between its happening and the UI hearing of it.
+		f.h.Event(host.Event{Kind: host.Up, A: 5, B: 5})
+		f.h.Event(host.Event{Kind: host.Focus, Slot: slotOf(t, n, ids[0]), A: 1})
+		edit(0, "abc")
+		f.settle(t)
+		f.h.Event(host.Event{Kind: host.Up, A: 5, B: 5})
+		focus(0, 0)
+		if f.applied != 0 || x.text != "abc" {
+			t.Fatalf("behind other input: value %q, %d batches sent back", x.text, f.applied)
+		}
 		edit(1, "loud")
 		if x.shout != "LOUD" || f.applied == 0 {
 			t.Fatalf("value %q in %d batches; the program's change was not sent", x.shout, f.applied)
