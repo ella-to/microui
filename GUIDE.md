@@ -215,6 +215,15 @@ ctx.LayoutRow([]int{-12, -1}, 0)  // a field that leaves 11 units for a button
 ctx.LayoutRow([]int{10, 10, 10}, 3)
 ```
 
+`microui.Fr(n)` is a width of *n shares* of whatever the row's other columns
+leave, so columns can be proportional at any size. Fr columns fill the row
+exactly, with no rounding gap:
+
+```go
+ctx.LayoutRow([]int{microui.Fr(1), microui.Fr(1)}, 0)     // two halves
+ctx.LayoutRow([]int{80, microui.Fr(2), microui.Fr(1)}, 0) // fixed, 2/3, 1/3
+```
+
 Units are whatever your renderer measures in: **pixels** for a canvas,
 **character cells** for the terminal. In the terminal the default control is
 3 rows tall (1 text row + 1 padding above and below). A row height of 1 gives
@@ -240,6 +249,13 @@ ctx.LayoutBeginColumn()
 ctx.Text(details) // wraps within the right column
 ctx.LayoutEndColumn()
 ```
+
+### Screens
+
+`BeginScreen(name)` … `EndScreen()` is a root that fills the surface, following
+resizes and rotation and keeping clear of notches and system bars. It scrolls,
+has no title bar, and stays behind every window: the usual root of a phone or
+full-page UI. `ctx.Viewport()` and `ctx.SafeArea()` report the sizes involved.
 
 ### Manual placement
 
@@ -272,9 +288,10 @@ See `examples/boxdrag`, `examples/animation` and `examples/hokm`.
 
 | control | signature | result | notes |
 |---------|-----------|--------|-------|
-| Label | `Label(text)` | — | one line, clipped to its cell |
+| Label | `Label(text)`, `LabelEx(text, opt)` | — | one line, clipped to its cell |
 | Text | `Text(text)` | — | word-wraps, honours `\n`, spans as many rows as needed |
 | Button | `Button(label)`, `ButtonEx(label, icon, opt)` | `Submitted` | label is the ID; `ButtonEx("", microui.IconClose, 0)` is an icon button |
+| Loading button | `ButtonLoading(label, loading)` | `Submitted` | while loading: shows a spinner and ignores presses |
 | Checkbox | `Checkbox(label, *bool)` | `Changed` | ID = address of the bool |
 | Textbox | `Textbox(*string)`, `TextboxPassword`, `TextboxEx(buf, opt)` | `Changed`, `Submitted` (Enter) | caret, selection, double-click word, horizontal scroll |
 | Slider | `Slider(*T, lo, hi)`, `SliderEx(*T, lo, hi, step, fmt, opt)` | `Changed` | **any numeric T**; ints snap; shift-click to type a value |
@@ -296,7 +313,7 @@ ctx.NumberEx(&height, 0.01, "%.2f m", microui.OptAlignCenter)
 **Options** (`microui.Opt*`, combine with `|`): `AlignCenter`, `AlignRight`,
 `NoInteract` (visible but inert), `NoFrame`, `NoResize`, `NoScroll`,
 `NoClose`, `NoTitle`, `HoldFocus`, `AutoSize` (window fits its content),
-`Popup`, `Closed` (window starts closed), `Expanded`, `Password`.
+`Popup`, `Closed` (window starts closed), `Expanded`, `Password`, `Loading`.
 
 ---
 
@@ -936,8 +953,10 @@ The larger examples (`todo`, `form`, `widgets`, `dashboard`, `filebrowser`,
 * A **`Driver`** is a Renderer that also runs live: it supplies a style and
   background, pumps platform input in `Poll`, and cleans up in `Close`.
   `renderer.Run` drives any Driver.
-* **Optional extensions:** `Waker` (a channel that wakes `Run` early on input)
-  and `Errer` (why `Poll` quit).
+* **Optional extensions:** `Waker` (a channel that wakes `Run` early on input),
+  `Errer` (why `Poll` quit), `Invalidator` (redraw on request), `SafeAreaer`
+  (notches and system bars) and `NativeRenderer` (realize controls as real
+  widgets rather than drawing them).
 
 What ships in this repository:
 
@@ -945,6 +964,7 @@ What ships in this repository:
 |---------|-------|------|
 | Terminal (Unix + Windows, truecolor/256/16) | `renderer.NewTerminal` | Driver |
 | Headless terminal (tests, pipes) | `renderer.NewHeadless` | Driver |
+| iOS, Android and web, with native widgets | `renderer.NewNative` | Driver |
 | HTML canvas via `syscall/js` | `examples/wasm` | Driver |
 | SVG documents | `examples/svg` | Renderer |
 
@@ -970,6 +990,71 @@ feedInput(ctx)
 ctx.Begin(); ui(ctx); ctx.End()
 renderer.Paint(r, ctx, bg)
 ```
+
+### Native widgets: iOS, Android and the web
+
+`renderer.New` picks the driver for the platform the program is built for: the
+terminal on a desktop, and `renderer.NewNative` on iOS, Android and js/wasm.
+So one `main` runs everywhere:
+
+```go
+func main() {
+	d, err := renderer.New()
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := renderer.Run(d, ui); err != nil {
+		log.Fatal(err)
+	}
+}
+```
+
+`cmd/microui` packages and starts it, with no Xcode or Gradle project:
+
+```sh
+go run ella.to/microui/cmd/microui run web     ./examples/native
+go run ella.to/microui/cmd/microui run ios     ./examples/native  # simulator; needs Xcode
+go run ella.to/microui/cmd/microui run android ./examples/native  # needs SDK, NDK and a JDK
+```
+
+**What is native.** Text, `Button` (with its loading state) and scrolling are
+the platform's own: `UIButton`, `android.widget.Button`, `<button>`,
+`UIScrollView` and so on. Press feedback, spinners and momentum run without
+involving Go, and screen readers see ordinary controls. Other controls are
+drawn with native views and work by touch. Text entry is not supported yet:
+a `Textbox` shows its value but brings up no keyboard.
+
+**Layout** is microui's on every platform, in logical pixels (points, dp, CSS
+pixels), with text measured by the platform. Use `BeginScreen` for the root and
+`Fr` for proportional columns (see [Layout](#4-layout)).
+
+**Look.** By default widgets follow `ctx.Style`, so every platform looks the
+same: colors, `Style.Radius`, and `Style.Font` set to a `renderer.Font`. Set
+`Style.Look` to `microui.LookPlatform` for the platform's own appearance
+instead. It can change between one control and the next.
+
+**When frames run.** Not at a fixed rate, but at the display's refresh rate
+while something changes, and not at all otherwise. After changing state from a
+goroutine, call `renderer.Invalidate(d)`. Animations continue by themselves as
+long as each frame differs from the last; call `ctx.RequestFrame()` for one
+that can pause.
+
+**Cost.** Each frame is diffed against the last, and only the difference
+crosses into native code, as one batch. A frame that changes nothing makes no
+native call. Containers only realize what is within a screenful of being
+visible, so a list of thousands of rows holds a few dozen views.
+
+**Where it lives.** Everything is in `renderer`, by file name: `terminal*.go`
+is the terminal, `native.go` is common to the native platforms, and
+`native_<platform>.go` picks a host from `renderer/internal`:
+
+| package | what |
+|---------|------|
+| `internal/host` | the interface a platform implements |
+| `internal/scene` | diffs frames and encodes the changes (no platform code) |
+| `internal/ios` | Objective-C and cgo |
+| `internal/android` | Java, C (JNI) and cgo |
+| `internal/web` | JavaScript and `syscall/js` |
 
 ---
 
@@ -1188,10 +1273,10 @@ change. To keep it that way:
 * **Pick a modest FPS.** Wake-on-input means `WithFPS(10)` still feels instant
   for form-like apps. Raise it for animation.
 
-Benchmarks live in `bench_test.go` and `renderer/bench_test.go`:
+Benchmarks live in `bench_test.go` and in `renderer/`:
 
 ```sh
-go test -run '^$' -bench . -benchmem ./ ./renderer
+go test -run '^$' -bench . -benchmem ./ ./renderer/...
 ```
 
 ---
@@ -1275,3 +1360,4 @@ go run ella.to/microui/examples/<name>
 | [`hokm`](examples/hokm) | a complete card game on a canvas window, with a separately tested engine |
 | [`svg`](examples/svg) | a 100-line non-interactive `Renderer` that snapshots a UI to SVG |
 | [`wasm`](examples/wasm) | a browser `Driver` on `<canvas>` using only `syscall/js` |
+| [`native`](examples/native) | one UI on iOS, Android, the web and the terminal: text, buttons, layout |

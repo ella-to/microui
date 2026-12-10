@@ -1,7 +1,7 @@
 # microui
 
-A *tiny*, portable, immediate-mode UI library for Go: a pure-Go (no cgo, no
-dependencies) port of [rxi/microui](https://github.com/rxi/microui), with a
+A *tiny*, portable, immediate-mode UI library for Go: a pure-Go (no cgo, except
+for native iOS and Android apps, and no dependencies) port of [rxi/microui](https://github.com/rxi/microui), with a
 fast, robust terminal renderer and a renderer interface that targets any
 platform.
 
@@ -172,12 +172,27 @@ renderer.Run(driver, ui,
 |---------|-------|
 | Terminal: Unix and Windows, truecolor/256/16 colors | `renderer.NewTerminal(opts...)` |
 | Headless terminal for tests and pipes (`term.Text()` snapshots) | `renderer.NewHeadless(w, h)` |
+| iOS, Android and the web, with native widgets | `renderer.NewNative()` ([GUIDE §15](GUIDE.md#15-renderers-targeting-any-platform)) |
 | Browser `<canvas>` via `syscall/js` | [`examples/wasm`](examples/wasm) |
 | SVG files (a 100-line reference Renderer) | [`examples/svg`](examples/svg) |
 
 Swapping platforms is swapping the Driver; the UI function is unchanged.
 [GUIDE §16](GUIDE.md#16-writing-your-own-renderer) walks through writing one
 for any engine (SDL, Ebitengine, raylib, OpenGL, a framebuffer...).
+
+### Native apps
+
+`renderer.New()` picks native widgets on iOS, Android and the web, and the
+terminal elsewhere, so one program runs on all of them:
+
+```sh
+go run ella.to/microui/cmd/microui run ios     ./examples/native
+go run ella.to/microui/cmd/microui run android ./examples/native
+go run ella.to/microui/cmd/microui run web     ./examples/native
+```
+
+Text, buttons and scrolling are native so far; [GUIDE
+§15](GUIDE.md#15-renderers-targeting-any-platform) has the details.
 
 ### The terminal renderer
 
@@ -216,6 +231,7 @@ go run ella.to/microui/examples/<name>
 | [`hokm`](examples/hokm) | a playable card game drawn on a full-screen canvas window |
 | [`svg`](examples/svg) | render a frame to an SVG file with a tiny custom Renderer |
 | [`wasm`](examples/wasm) | the same kind of UI in a browser, on `<canvas>` |
+| [`native`](examples/native) | one UI on iOS, Android, the web and the terminal |
 
 When stdin/stdout is not a terminal, the terminal examples print a single
 frame as plain text instead.
