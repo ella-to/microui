@@ -20,6 +20,13 @@ type Container struct {
 	// head/tail are command-list indices delimiting this container's commands
 	// when it acts as a root container during a frame; -1 means "not a root".
 	head, tail int
+
+	// widget is this frame's indices of the container's body and (for
+	// windows) outer group in Context.widgets.
+	widget, group int
+
+	// inner is the part of Body that native scrollbars leave for content.
+	inner Vec2
 }
 
 // textEdit is the editing state (caret, selection, horizontal scroll) of the
@@ -70,6 +77,10 @@ type Context struct {
 	TextHeight func(font Font) int
 	DrawFrame  func(c *Context, rect Rect, colorid ColorID)
 
+	// Widgets is the set of controls the renderer realizes as native widgets.
+	// renderer.Connect sets it; the zero value draws everything.
+	Widgets WidgetSet
+
 	// Style points at the active style. It starts at an internal copy of
 	// DefaultStyle and may be repointed or mutated by the caller.
 	Style *Style
@@ -117,9 +128,20 @@ type Context struct {
 	keyDown      Key
 	keyPressed   Key
 	inputText    string
-	viewport     Rect
-	safeArea     Insets
-	frameWanted  bool
+
+	// widgetBar is how much room native scrollbars take; see InputScrollbar.
+	widgetBar int
+
+	// native widgets: this frame's, and the state of the open containers
+	widgets      []Widget
+	widgetScopes []widgetScope
+	widgetView   Rect // what is really visible of the innermost container
+	widgetShift  Vec2 // scroll offset applied to mousePos
+	actions      []ID // activated widgets, consumed by their controls
+
+	viewport    Rect
+	safeArea    Insets
+	frameWanted bool
 }
 
 // New allocates and initializes a Context with the default style.
@@ -150,6 +172,8 @@ func (c *Context) Begin() {
 	}
 	c.commandList = c.commandList[:0]
 	c.rootList = c.rootList[:0]
+	c.widgets = c.widgets[:0]
+	c.widgetView = unclippedRect
 	c.frameWanted = false
 	c.scrollTarget = nil
 	c.hoverRoot = c.nextHoverRoot
@@ -194,6 +218,7 @@ func (c *Context) End() {
 	// reset input state
 	c.keyPressed = 0
 	c.inputText = ""
+	c.actions = c.actions[:0]
 	c.mousePressed = 0
 	c.scrollDelta = Vec2{}
 	c.lastMousePos = c.mousePos

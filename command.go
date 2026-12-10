@@ -19,6 +19,12 @@ const (
 	// CommandIcon draws the built-in icon Command.Icon inside Command.Rect
 	// tinted with Command.Color.
 	CommandIcon
+	// CommandWidget, CommandWidgetBegin and CommandWidgetEnd carry a native
+	// widget (see Context.WidgetOf); Begin and End bracket a container's
+	// commands. They only appear when Context.Widgets is set.
+	CommandWidget
+	CommandWidgetBegin
+	CommandWidgetEnd
 )
 
 // Command is a single draw (or control-flow) instruction emitted during a
@@ -28,6 +34,7 @@ const (
 //	CommandRect: Rect, Color
 //	CommandText: Str, Pos, Color, Font
 //	CommandIcon: Icon, Rect, Color
+//	CommandWidget*: Rect, and Context.WidgetOf for the rest
 //
 // Unlike microui, commands are stored as fixed-size struct values in a slice
 // rather than as variable-length records in a byte buffer; the jump field holds
@@ -36,7 +43,7 @@ type Command struct {
 	Type  CommandType
 	Rect  Rect   // Clip, Rect, Icon
 	Color Color  // Rect, Text, Icon
-	jump  int32  // CommandJump: destination index into commandList (packs into Color's padding)
+	jump  int32  // CommandJump: destination in commandList; CommandWidget*: index into widgets (packs into Color's padding)
 	Pos   Vec2   // Text
 	Str   string // Text
 	Font  Font   // Text
@@ -57,7 +64,8 @@ func (c *Context) pushJump(dst int) int {
 
 // Commands returns an iterator over the frame's draw commands in back-to-front
 // (z-order) order. Internal jump commands are followed and never yielded, so
-// callers see only Clip/Rect/Text/Icon commands. It must be called after End.
+// callers see only Clip/Rect/Text/Icon commands (and Widget
+// commands, when Context.Widgets is set). It must be called after End.
 func (c *Context) Commands() iter.Seq[Command] {
 	return func(yield func(Command) bool) {
 		cmds := c.commandList

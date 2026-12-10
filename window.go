@@ -93,6 +93,10 @@ func (c *Context) scrollbars(cnt *Container, body *Rect) {
 // pushContainerBody sets up the layout for a container's inner body, adding
 // scrollbars unless disabled.
 func (c *Context) pushContainerBody(cnt *Container, body Rect, opt Option) {
+	if c.nativeScroll() {
+		c.pushWidgetLayout(cnt, body, opt)
+		return
+	}
 	if !opt.has(OptNoScroll) {
 		c.scrollbars(cnt, &body)
 	}
@@ -100,13 +104,35 @@ func (c *Context) pushContainerBody(cnt *Container, body Rect, opt Option) {
 	cnt.Body = body
 }
 
+// clipBody clips what follows to cnt's body, until unclipBody. It comes after
+// everything that belongs to the container's frame rather than its content.
+func (c *Context) clipBody(cnt *Container, id ID, opt Option) {
+	if c.nativeScroll() {
+		c.beginWidgetBody(cnt, id, opt)
+		return
+	}
+	c.PushClipRect(cnt.Body)
+}
+
+// unclipBody undoes clipBody.
+func (c *Context) unclipBody() {
+	c.PopClipRect()
+	if c.nativeScroll() {
+		c.endWidgetBody(c.GetCurrentContainer())
+	}
+}
+
 // beginRootContainer pushes a root container (window/popup), reserving its head
 // jump command and updating the next hover root.
-func (c *Context) beginRootContainer(cnt *Container) {
+func (c *Context) beginRootContainer(cnt *Container, id ID) {
 	c.containerStack = append(c.containerStack, cnt)
 	// push container to roots list and push head command
 	c.rootList = append(c.rootList, cnt)
 	cnt.head = c.pushJump(-1)
+	if c.nativeScroll() {
+		cnt.group = len(c.widgets)
+		c.beginWidgetRoot(id, cnt.Rect.Expand(1)) // with the border around it
+	}
 	// set as hover root if the mouse is overlapping this container and it has a
 	// higher zindex than the current hover root
 	if cnt.Rect.Contains(c.mousePos) &&
@@ -121,6 +147,9 @@ func (c *Context) beginRootContainer(cnt *Container) {
 // endRootContainer pushes the tail jump command and pops the root container.
 func (c *Context) endRootContainer() {
 	cnt := c.GetCurrentContainer()
+	if c.nativeScroll() {
+		c.endWidgetScope(cnt.group)
+	}
 	cnt.tail = c.pushJump(-1)
 	c.commandList[cnt.head].jump = int32(len(c.commandList))
 	c.PopClipRect()
@@ -153,7 +182,7 @@ func (c *Context) BeginWindowEx(title string, rect Rect, opt Option) Result {
 	if cnt.Rect.W == 0 {
 		cnt.Rect = rect
 	}
-	c.beginRootContainer(cnt)
+	c.beginRootContainer(cnt, id)
 	rect = cnt.Rect
 	body := cnt.Rect
 
@@ -221,13 +250,13 @@ func (c *Context) BeginWindowEx(title string, rect Rect, opt Option) Result {
 		cnt.Open = false
 	}
 
-	c.PushClipRect(cnt.Body)
+	c.clipBody(cnt, id, opt)
 	return ResActive
 }
 
 // EndWindow ends the window started by BeginWindow.
 func (c *Context) EndWindow() {
-	c.PopClipRect()
+	c.unclipBody()
 	c.endRootContainer()
 }
 
@@ -238,7 +267,8 @@ func (c *Context) OpenPopup(name string) {
 	c.hoverRoot = cnt
 	c.nextHoverRoot = cnt
 	// position at mouse cursor, open and bring-to-front
-	cnt.Rect = Rect{X: c.mousePos.X, Y: c.mousePos.Y, W: 1, H: 1}
+	pos := c.mousePos.Sub(c.widgetShift)
+	cnt.Rect = Rect{X: pos.X, Y: pos.Y, W: 1, H: 1}
 	cnt.Open = true
 	c.BringToFront(cnt)
 }
@@ -286,18 +316,19 @@ func (c *Context) BeginPanel(name string) {
 // BeginPanelEx begins a panel with options. Always pair with EndPanel.
 func (c *Context) BeginPanelEx(name string, opt Option) {
 	c.PushID(name)
-	cnt := c.getContainer(c.lastID, opt)
+	id := c.lastID
+	cnt := c.getContainer(id, opt)
 	cnt.Rect = c.LayoutNext()
 	if !opt.has(OptNoFrame) {
 		c.DrawFrame(c, cnt.Rect, ColorPanelBG)
 	}
 	c.containerStack = append(c.containerStack, cnt)
 	c.pushContainerBody(cnt, cnt.Rect, opt)
-	c.PushClipRect(cnt.Body)
+	c.clipBody(cnt, id, opt)
 }
 
 // EndPanel ends a panel begun with BeginPanel.
 func (c *Context) EndPanel() {
-	c.PopClipRect()
+	c.unclipBody()
 	c.popContainer()
 }

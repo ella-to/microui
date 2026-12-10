@@ -80,6 +80,7 @@ func (c *Context) MouseOver(rect Rect) bool {
 	return c.hoverRoot != nil &&
 		rect.Contains(c.mousePos) &&
 		c.GetClipRect().Contains(c.mousePos) &&
+		(c.Widgets == 0 || c.widgetView.Contains(c.mousePos)) &&
 		c.inHoverRoot()
 }
 
@@ -217,6 +218,9 @@ func (c *Context) ButtonEx(label string, icon Icon, opt Option) Result {
 		id = c.idFromIcon(icon)
 	}
 	r := c.LayoutNext()
+	if c.Widgets.Has(WidgetButton) {
+		return c.widgetButton(id, label, icon, r, opt)
+	}
 	if opt.has(OptLoading) {
 		c.drawLoadingButton(id, label, r, opt)
 		return 0

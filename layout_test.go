@@ -165,6 +165,8 @@ func TestLineSpacing(t *testing.T) {
 	}
 }
 
+// ---- loading buttons -----------------------------------------------------------
+
 func texts(c *Context) []string {
 	var s []string
 	for cmd := range c.Commands() {
@@ -242,5 +244,297 @@ func TestButtonLoadingDoesNotAllocate(t *testing.T) {
 	frame()
 	if n := testing.AllocsPerRun(100, frame); n != 0 {
 		t.Errorf("%v allocations per frame", n)
+	}
+}
+
+// ---- native widgets --------------------------------------------------------------
+
+func nativeCtx() *Context {
+	c := layoutCtx()
+	c.Widgets = Widgets(WidgetGroup, WidgetClip, WidgetScroll, WidgetButton)
+	return c
+}
+
+func TestNoWidgetsUnlessAskedFor(t *testing.T) {
+	c := layoutCtx()
+	screen(c, func() {
+		c.Button("b")
+		c.BeginPanel("p")
+		c.EndPanel()
+	})
+	for cmd := range c.Commands() {
+		if c.WidgetOf(cmd) != nil {
+			t.Fatalf("command type %d carries a widget", cmd.Type)
+		}
+	}
+}
+
+func TestWidgetsLayOutLikeDrawnControls(t *testing.T) {
+	var got [2][]Rect
+	for i, c := range []*Context{layoutCtx(), nativeCtx()} {
+		ui := func() {
+			c.LayoutRow([]int{Fr(1), 60}, 0)
+			c.Button("a")
+			got[i] = append(got[i], c.LastRect)
+			c.ButtonLoading("b", true)
+			got[i] = append(got[i], c.LastRect)
+			c.LayoutRow([]int{-1}, 100)
+			c.BeginPanel("p")
+			c.LayoutRow([]int{Fr(1), Fr(2)}, 0)
+			c.Button("c")
+			got[i] = append(got[i], c.LastRect)
+			c.EndPanel()
+			c.Label("after")
+			got[i] = append(got[i], c.LastRect)
+		}
+		screen(c, ui)
+		got[i] = nil
+		screen(c, ui)
+	}
+	for i := range got[0] {
+		if got[0][i] != got[1][i] {
+			t.Errorf("control %d drawn at %v but native at %v", i, got[0][i], got[1][i])
+		}
+	}
+}
+
+func TestWidgetCommandsNest(t *testing.T) {
+	c := nativeCtx()
+	screen(c, func() {
+		c.LayoutRow([]int{-1}, 50)
+		c.BeginPanel("p")
+		c.LayoutRow([]int{-1}, 200)
+		c.Button("tall")
+		c.EndPanel()
+		c.BeginPanelEx("fixed", OptNoScroll)
+		c.EndPanel()
+	})
+	var got []WidgetKind
+	depth := 0
+	for cmd := range c.Commands() {
+		w := c.WidgetOf(cmd)
+		switch cmd.Type {
+		case CommandWidgetBegin:
+			depth++
+			got = append(got, w.Kind)
+		case CommandWidgetEnd:
+			depth--
+		case CommandWidget:
+			got = append(got, w.Kind)
+			if depth != 3 {
+				t.Errorf("button at depth %d, want 3 (window, its body, panel)", depth)
+			}
+		}
+		if cmd.Type == CommandWidgetBegin && w.Kind == WidgetScroll && depth == 3 && w.Content != (Vec2{X: 330, Y: 200}) {
+			t.Errorf("panel content %v, want 330x200", w.Content)
+		}
+	}
+	want := []WidgetKind{WidgetGroup, WidgetScroll, WidgetScroll, WidgetButton, WidgetClip}
+	if len(got) != len(want) || depth != 0 {
+		t.Fatalf("kinds %v (final depth %d), want %v", got, depth, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("kinds %v, want %v", got, want)
+		}
+	}
+}
+
+func TestNativeScrollKeepsFewRows(t *testing.T) {
+	c := nativeCtx()
+	ui := func() {
+		c.LayoutRow([]int{-1}, 100)
+		c.BeginPanel("p")
+		c.LayoutRow([]int{-1}, 20)
+		for i := range 1000 {
+			c.PushID(i)
+			c.Button("row")
+			c.PopID()
+		}
+		c.EndPanel()
+	}
+	rows := func() (first, n int, w *Widget) {
+		screen(c, ui)
+		for cmd := range c.Commands() {
+			if x := c.WidgetOf(cmd); cmd.Type == CommandWidgetBegin && x.Kind == WidgetScroll {
+				w = x
+			} else if cmd.Type == CommandWidget {
+				if n == 0 {
+					first = x.Rect.Y / 30
+				}
+				n++
+			}
+		}
+		return first, n, w
+	}
+	first, n, w := rows()
+	if first != 0 || n > 9 {
+		t.Fatalf("at the top: %d rows from %d", n, first)
+	}
+	if want := 1000*30 - 10; w.Content.Y != want {
+		t.Fatalf("content is %d tall, want %d", w.Content.Y, want)
+	}
+	c.InputWidgetScroll(w.ID, 0, 15000)
+	first, n, w = rows()
+	if first < 494 || first > 498 || n > 13 {
+		t.Fatalf("scrolled to row 500: %d rows from %d", n, first)
+	}
+	if w.Scroll.Y != 15000 {
+		t.Fatalf("offset %d, want 15000", w.Scroll.Y)
+	}
+	// An offset past the end is pulled back.
+	c.InputWidgetScroll(w.ID, 0, 1<<20)
+	_, _, w = rows()
+	if want := 1000*30 - 10 - 100; w.Scroll.Y != want {
+		t.Fatalf("offset %d, want %d", w.Scroll.Y, want)
+	}
+}
+
+func TestInputAction(t *testing.T) {
+	c := nativeCtx()
+	var ids [2]ID
+	var pressed [2]int
+	opt := OptAlignCenter
+	frame := func() {
+		screen(c, func() {
+			for i := range ids {
+				c.PushID(i)
+				if c.ButtonEx("same label", 0, opt).Submitted() {
+					pressed[i]++
+				}
+				ids[i] = c.LastID()
+				c.PopID()
+			}
+		})
+	}
+	frame()
+	c.InputAction(ids[1])
+	frame()
+	frame()
+	if pressed != [2]int{0, 1} {
+		t.Fatalf("presses %v, want only the second button, once", pressed)
+	}
+	opt |= OptNoInteract
+	c.InputAction(ids[0])
+	frame()
+	opt &^= OptNoInteract
+	frame()
+	if pressed[0] != 0 {
+		t.Fatal("a disabled button was pressed")
+	}
+}
+
+func TestPopupFromNativeScrollOpensAtPointer(t *testing.T) {
+	c := nativeCtx()
+	open := false
+	var id ID
+	var at Rect
+	ui := func() {
+		if open {
+			c.OpenPopup("menu")
+			open = false
+		}
+		if c.BeginPopup("menu").Active() {
+			at = c.GetCurrentContainer().Rect
+			c.Label("x")
+			c.EndPopup()
+		}
+		id = c.GetCurrentContainer().idForTest(c)
+		c.LayoutRow([]int{-1}, 5000)
+		c.LayoutNext()
+	}
+	screen(c, ui)
+	c.InputWidgetScroll(id, 0, 1000)
+	screen(c, ui)
+	c.InputMouseMove(40, 60)
+	open = true
+	screen(c, ui)
+	if at.X != 40 || at.Y != 60 {
+		t.Fatalf("popup at %v, want it under the pointer at (40,60)", at)
+	}
+	if c.MousePos() != (Vec2{X: 40, Y: 60}) {
+		t.Fatalf("the frame left the mouse at %v", c.MousePos())
+	}
+}
+
+// idForTest finds the pool id of a container.
+func (cnt *Container) idForTest(c *Context) ID {
+	for i := range c.containers {
+		if &c.containers[i] == cnt {
+			return c.containerPool[i].id
+		}
+	}
+	return 0
+}
+
+// TestNativeScrollbarsTakeRoom covers platforms (desktop browsers) whose
+// scrollbars narrow the container instead of floating over it.
+func TestNativeScrollbarsTakeRoom(t *testing.T) {
+	const bar = 15
+	for _, tt := range []struct {
+		name          string
+		width, rows   int // of the content; width 0 fills
+		wantW         int // content width
+		lastX, lastY  int // furthest offset that can be scrolled to
+		startingWidth int
+	}{
+		{"short", 0, 3, 330, 0, 0, 330},
+		{"tall", 0, 50, 330 - bar, 0, 50*30 - 10 - 200, 330},
+		{"tall after shrinking", 0, 50, 330 - bar, 0, 50*30 - 10 - 200, 900},
+		{"wide", 500, 3, 500, 500 - 330, 0, 330},
+		{"wide and tall", 500, 50, 500, 500 - (330 - bar), 50*30 - 10 - (200 - bar), 330},
+		// The horizontal bar is what makes the rows not fit.
+		{"wide and just too tall", 500, 7, 500, 500 - (330 - bar), bar, 330},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := nativeCtx()
+			c.InputScrollbar(bar)
+			rows, height := tt.rows, 200
+			var w *Widget
+			frame := func() {
+				screen(c, func() {
+					c.LayoutRow([]int{-1}, height)
+					c.BeginPanel("p")
+					width := -1
+					if tt.width > 0 {
+						width = tt.width
+					}
+					h := 20
+					if tt.name == "wide and just too tall" {
+						h = 0
+						c.LayoutRow([]int{width}, 200)
+						c.Button("exactly the panel's height")
+						rows = 0
+					}
+					c.LayoutRow([]int{width}, h)
+					for i := range rows {
+						c.PushID(i)
+						c.Button("row")
+						c.PopID()
+					}
+					c.EndPanel()
+				})
+				for cmd := range c.Commands() {
+					if cmd.Type == CommandWidgetBegin && c.WidgetOf(cmd).Kind == WidgetScroll {
+						w = c.WidgetOf(cmd)
+					}
+				}
+			}
+			c.InputViewport(tt.startingWidth, 1000, Insets{})
+			frame()
+			frame()
+			c.InputViewport(330, 1000, Insets{})
+			for range 4 {
+				frame()
+			}
+			if w.Content.X != tt.wantW {
+				t.Errorf("content is %d wide, want %d", w.Content.X, tt.wantW)
+			}
+			c.InputWidgetScroll(w.ID, 1<<20, 1<<20)
+			frame()
+			if w.Scroll != (Vec2{X: tt.lastX, Y: tt.lastY}) {
+				t.Errorf("scrolls as far as %v, want (%d,%d)", w.Scroll, tt.lastX, tt.lastY)
+			}
+		})
 	}
 }

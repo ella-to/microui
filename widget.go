@@ -1,0 +1,260 @@
+package microui
+
+// This file is the bridge to renderers that own real platform widgets
+// (UIButton, android.widget.Button, <button>, native scroll views...).
+//
+// A renderer announces the kinds it realizes in Context.Widgets. Those
+// controls then emit one CommandWidget describing *what* the control is
+// instead of the rectangles and text that draw it; everything else keeps
+// emitting primitives. With Widgets unset, the default, no widget command is
+// ever produced, so renderers that only draw need not know about any of this.
+//
+// Layout is unaffected: a widget occupies exactly the cell the drawn control
+// would, so one UI lays out identically on every renderer.
+
+// WidgetKind identifies a control a renderer can realize natively.
+type WidgetKind uint8
+
+const (
+	// WidgetGroup is a window: its commands move together and do not clip.
+	WidgetGroup WidgetKind = iota
+	// WidgetClip is a container body that clips its commands (OptNoScroll).
+	WidgetClip
+	// WidgetScroll is a container body that clips and scrolls.
+	WidgetScroll
+	// WidgetButton is a push button.
+	WidgetButton
+)
+
+// WidgetSet is a set of widget kinds.
+type WidgetSet uint32
+
+// Widgets builds a WidgetSet. WidgetScroll implies WidgetGroup and
+// WidgetClip: a renderer that scrolls containers natively receives all three.
+func Widgets(kinds ...WidgetKind) WidgetSet {
+	var s WidgetSet
+	for _, k := range kinds {
+		s |= 1 << k
+	}
+	return s
+}
+
+// Has reports whether s contains k.
+func (s WidgetSet) Has(k WidgetKind) bool { return s&(1<<k) != 0 }
+
+// Look selects who decides what a native widget looks like.
+type Look uint8
+
+const (
+	// LookThemed draws widgets from Style (colors, font, Radius), so a UI
+	// looks the same on every platform. This is the default.
+	LookThemed Look = iota
+	// LookPlatform leaves appearance to the platform, so a UI looks at home on
+	// each one. Style.Colors and Style.Font do not apply to such widgets.
+	LookPlatform
+)
+
+// Widget describes one native widget for one frame. It is the payload of the
+// CommandWidget* commands; see Context.WidgetOf.
+type Widget struct {
+	Kind WidgetKind
+	ID   ID   // the control's identity: report its events under this ID
+	Rect Rect // in the same space as every other command
+
+	// WidgetButton
+	Text     string
+	Font     Font
+	Look     Look
+	Align    Option // OptAlignCenter, OptAlignRight, or 0 for left
+	Loading  bool   // show a spinner and ignore presses
+	Disabled bool   // ignore presses and look unavailable
+	Ink      Color  // text
+	Fill     Color  // background at rest, hovered and pressed
+	Hover    Color
+	Press    Color
+	Border   Color
+	Radius   int
+	Padding  int
+
+	// WidgetScroll, complete once CommandWidgetEnd is reached
+	Content Vec2 // scrollable extent
+	Scroll  Vec2 // wanted offset
+}
+
+// widgetScope is what entering a container saves for leaving it.
+type widgetScope struct {
+	mouse, shift Vec2
+	view         Rect
+}
+
+// WidgetOf returns the widget a CommandWidget* command carries, or nil for any
+// other command. It is valid until the next Begin.
+func (c *Context) WidgetOf(cmd Command) *Widget {
+	switch cmd.Type {
+	case CommandWidget, CommandWidgetBegin, CommandWidgetEnd:
+		return &c.widgets[cmd.jump]
+	}
+	return nil
+}
+
+// InputAction reports that the native widget id was activated (a button was
+// pressed). The control with that ID is Submitted in the next frame.
+func (c *Context) InputAction(id ID) { c.actions = append(c.actions, id) }
+
+// InputWidgetScroll reports that the native scroll container id moved to
+// offset (x, y). Containers that no longer exist are ignored.
+func (c *Context) InputWidgetScroll(id ID, x, y int) {
+	if i := poolGet(c.containerPool[:], id); i >= 0 {
+		c.containers[i].Scroll = Vec2{X: x, Y: y}
+	}
+}
+
+// InputScrollbar reports how much room native scrollbars take from the
+// containers they appear in: 0, the default, where they float over content.
+func (c *Context) InputScrollbar(size int) { c.widgetBar = max(size, 0) }
+
+// pushWidgetLayout lays out a container whose scrolling is native. The
+// platform applies the offset and shows the scrollbars; the layout only has
+// to leave room for those that take any.
+func (c *Context) pushWidgetLayout(cnt *Container, body Rect, opt Option) {
+	inner := body
+	if bar := c.widgetBar; bar > 0 && !opt.has(OptNoScroll) {
+		// Whether there are scrollbars follows from last frame's content.
+		// Across, content overflows if it exceeded the width it was given
+		// then: that may have been before a vertical bar narrowed this one.
+		pad := c.Style.Padding * 2
+		across := cnt.inner.X > 0 && cnt.ContentSize.X+pad > cnt.inner.X
+		if across {
+			inner.H -= bar
+		}
+		if cnt.ContentSize.Y+pad > inner.H {
+			inner.W -= bar
+		}
+	}
+	cnt.Body = body
+	cnt.inner = Vec2{X: inner.W, Y: inner.H}
+	c.pushLayout(inner.Expand(-c.Style.Padding), Vec2{})
+}
+
+// takeAction consumes a pending activation of id.
+func (c *Context) takeAction(id ID) bool {
+	for i, a := range c.actions {
+		if a == id {
+			c.actions = append(c.actions[:i], c.actions[i+1:]...)
+			return true
+		}
+	}
+	return false
+}
+
+// pushWidget appends w and the command carrying it, returning w's index.
+func (c *Context) pushWidget(typ CommandType, w Widget) int {
+	c.widgets = append(c.widgets, w)
+	i := len(c.widgets) - 1
+	c.pushCommand(Command{Type: typ, Rect: w.Rect, jump: int32(i)})
+	return i
+}
+
+// nativeScroll reports whether containers are realized by the renderer.
+func (c *Context) nativeScroll() bool { return c.Widgets.Has(WidgetScroll) }
+
+// widgetButton emits a native button occupying r.
+func (c *Context) widgetButton(id ID, label string, icon Icon, r Rect, opt Option) Result {
+	var res Result
+	if c.takeAction(id) && !opt.has(OptNoInteract|OptLoading) {
+		res = ResSubmit
+	}
+	if checkClipRect(r, c.GetClipRect()) == clipAll {
+		return res
+	}
+	st := c.Style
+	w := Widget{
+		Kind:     WidgetButton,
+		ID:       id,
+		Rect:     r,
+		Text:     label,
+		Font:     st.Font,
+		Look:     st.Look,
+		Align:    opt & (OptAlignCenter | OptAlignRight),
+		Loading:  opt.has(OptLoading),
+		Disabled: opt.has(OptNoInteract),
+		Ink:      st.Colors[ColorText],
+		Radius:   st.Radius,
+		Padding:  st.Padding,
+	}
+	if !opt.has(OptNoFrame) {
+		w.Fill = st.Colors[ColorButton]
+		w.Hover = st.Colors[ColorButtonHover]
+		w.Press = st.Colors[ColorButtonFocus]
+		w.Border = st.Colors[ColorBorder]
+	}
+	c.pushWidget(CommandWidget, w)
+	if icon != 0 {
+		c.DrawIcon(icon, r, st.Colors[ColorText]) // over the button, letting touches through
+	}
+	return res
+}
+
+// beginWidgetRoot opens the group holding a window's commands. Windows live in
+// surface coordinates even when begun inside a scrolled container.
+func (c *Context) beginWidgetRoot(id ID, rect Rect) {
+	c.widgetScopes = append(c.widgetScopes, widgetScope{c.mousePos, c.widgetShift, c.widgetView})
+	c.mousePos = c.mousePos.Sub(c.widgetShift)
+	c.widgetShift = Vec2{}
+	c.widgetView = unclippedRect
+	c.pushWidget(CommandWidgetBegin, Widget{Kind: WidgetGroup, ID: id, Rect: rect})
+}
+
+// beginWidgetBody opens a container's body and pushes its clip rectangle.
+//
+// Inside a native scroll container everything is in *content* coordinates:
+// the layout ignores the scroll offset, because the platform applies it, and
+// the mouse is shifted to match. The clip rectangle is the visible part grown
+// by a screenful on each side, so far-off content costs no native views while
+// a fling still reveals finished content rather than a blank.
+func (c *Context) beginWidgetBody(cnt *Container, id ID, opt Option) {
+	body := cnt.Body
+	c.widgetScopes = append(c.widgetScopes, widgetScope{c.mousePos, c.widgetShift, c.widgetView})
+	if opt.has(OptNoScroll) {
+		cnt.widget = c.pushWidget(CommandWidgetBegin, Widget{Kind: WidgetClip, ID: id, Rect: body})
+		c.widgetView = c.widgetView.Intersect(body)
+		c.PushClipRect(body)
+		return
+	}
+	cnt.widget = c.pushWidget(CommandWidgetBegin, Widget{Kind: WidgetScroll, ID: id, Rect: body})
+	off := cnt.Scroll
+	shift := func(r Rect) Rect { r.X += off.X; r.Y += off.Y; return r }
+	c.mousePos = c.mousePos.Add(off)
+	c.widgetShift = c.widgetShift.Add(off)
+	c.widgetView = shift(c.widgetView.Intersect(body))
+	clip := shift(body)
+	if body.Intersect(c.GetClipRect()).Empty() {
+		clip.W, clip.H = 0, 0 // nowhere near the screen
+	} else {
+		clip = Rect{X: clip.X - clip.W, Y: clip.Y - clip.H, W: clip.W * 3, H: clip.H * 3}
+	}
+	c.clipStack = append(c.clipStack, clip)
+}
+
+// endWidgetBody closes a body opened by beginWidgetBody, recording how large
+// its content turned out to be. It must run before the layout is popped.
+func (c *Context) endWidgetBody(cnt *Container) {
+	w := &c.widgets[cnt.widget]
+	if w.Kind == WidgetScroll {
+		l, pad := c.getLayout(), c.Style.Padding
+		w.Content = Vec2{X: max(l.max.X-l.body.X, 0) + pad*2, Y: max(l.max.Y-l.body.Y, 0) + pad*2}
+		cnt.Scroll.X = clampI(cnt.Scroll.X, 0, max(w.Content.X-cnt.inner.X, 0))
+		cnt.Scroll.Y = clampI(cnt.Scroll.Y, 0, max(w.Content.Y-cnt.inner.Y, 0))
+		w.Scroll = cnt.Scroll
+	}
+	c.endWidgetScope(cnt.widget)
+}
+
+// endWidgetScope emits the end command for widget i and restores the state its
+// begin saved.
+func (c *Context) endWidgetScope(i int) {
+	c.pushCommand(Command{Type: CommandWidgetEnd, Rect: c.widgets[i].Rect, jump: int32(i)})
+	s := c.widgetScopes[len(c.widgetScopes)-1]
+	c.widgetScopes = c.widgetScopes[:len(c.widgetScopes)-1]
+	c.mousePos, c.widgetShift, c.widgetView = s.mouse, s.shift, s.view
+}

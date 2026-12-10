@@ -313,7 +313,11 @@ type Style struct {
 	// LineSpacing is the gap between the lines of wrapped Text. 0 means the
 	// same as Spacing, like microui; a negative value means none.
 	LineSpacing int
-	Colors      [ColorMax]Color
+	// Radius rounds the corners of native widgets. Drawn controls ignore it.
+	Radius int
+	// Look selects whether native widgets follow this style or the platform's.
+	Look   Look
+	Colors [ColorMax]Color
 }
 
 // DefaultStyle returns a copy of microui's default style.
