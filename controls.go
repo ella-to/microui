@@ -53,6 +53,10 @@ func (c *Context) DrawControlFrame(id ID, rect Rect, colorid ColorID, opt Option
 // DrawControlText draws str inside rect, aligned per opt (left by default,
 // OptAlignCenter or OptAlignRight otherwise), clipped to rect.
 func (c *Context) DrawControlText(str string, rect Rect, colorid ColorID, opt Option) {
+	c.drawControlText(str, rect, c.Style.Colors[colorid], opt)
+}
+
+func (c *Context) drawControlText(str string, rect Rect, color Color, opt Option) {
 	cr := rect.Intersect(c.GetClipRect())
 	if cr.Empty() {
 		return
@@ -69,7 +73,7 @@ func (c *Context) DrawControlText(str string, rect Rect, colorid ColorID, opt Op
 	default:
 		pos.X = rect.X + c.Style.Padding
 	}
-	c.drawTextClipped(font, str, pos, tw, th, c.Style.Colors[colorid], cr)
+	c.drawTextClipped(font, str, pos, tw, th, color, cr)
 }
 
 // MouseOver reports whether the mouse is over rect, within the clip rectangle,

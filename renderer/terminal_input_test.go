@@ -1,6 +1,7 @@
 package renderer
 
 import (
+	"bytes"
 	"testing"
 	"time"
 
@@ -132,8 +133,8 @@ func TestParseEscapeSequenceAcrossReads(t *testing.T) {
 }
 
 func TestParseBracketedPaste(t *testing.T) {
-	f := parseFrames(t, "\x1b[200~line one\r\nline\ttwo\x1b[201~", time.Now())
-	if len(f) != 1 || f[0].text != "line one line two" || f[0].pressed != 0 {
+	f := parseFrames(t, "\x1b[200~line one\rline\ttwo\x1b[201~", time.Now())
+	if len(f) != 1 || f[0].text != "line one\nline two" || f[0].pressed != 0 {
 		t.Fatalf("paste frames = %+v", f)
 	}
 	// an unterminated paste waits for the rest
@@ -219,5 +220,68 @@ func TestParseKittyControlKeys(t *testing.T) {
 	f := parseFrames(t, "\x1b[57400u\x1b[97u", time.Now())
 	if len(f) != 1 || f[0].text != "1a" {
 		t.Fatalf("keypad digit and plain key as text: %+v", f)
+	}
+}
+
+// copyTestBuf is a field's value, and so must not move: its address is the
+// field's identity.
+var copyTestBuf string
+
+func TestCtrlCCopiesASelection(t *testing.T) {
+	copyTestBuf = "hello"
+	copied := ""
+	ctx := microui.New()
+	term := NewHeadless(40, 5)
+	Connect(ctx, term)
+	st := TerminalStyle()
+	ctx.Style = &st
+	ctx.SetClipboard = func(s string) { copied = s }
+	ctx.InputViewport(40, 5, microui.Insets{})
+	var id microui.ID
+	frame := func() {
+		ctx.Begin()
+		if ctx.BeginScreen("s").Active() {
+			ctx.Textbox(&copyTestBuf)
+			id = ctx.LastID()
+			ctx.EndScreen()
+		}
+		ctx.End()
+	}
+	var p inputParser
+	send := func(s string) parseResult {
+		res := p.parse(ctx, []byte(s), time.Now())
+		frame()
+		return res
+	}
+	frame()
+	ctx.SetFocus(id)
+	frame()
+	send("\x01") // Ctrl-A
+	if res := send("\x03"); res.quit || copied != "hello" {
+		t.Fatalf("Ctrl-C with a selection: copied %q, %+v", copied, res)
+	}
+	copied = ""
+	send("\x18") // Ctrl-X
+	if copied != "hello" || copyTestBuf != "" {
+		t.Fatalf("Ctrl-X: copied %q, left %q", copied, copyTestBuf)
+	}
+	if res := send("\x03"); !res.quit {
+		t.Fatal("Ctrl-C with nothing selected does not quit")
+	}
+}
+
+func TestTerminalClipboard(t *testing.T) {
+	var out bytes.Buffer
+	term := NewHeadless(10, 2)
+	term.out, term.interactive = &out, true
+	term.SetClipboard("héllo")
+	if got, want := out.String(), "\x1b]52;c;aMOpbGxv\x07"; got != want {
+		t.Fatalf("wrote %q, want %q", got, want)
+	}
+	out.Reset()
+	term.interactive = false
+	term.SetClipboard("x")
+	if out.Len() != 0 {
+		t.Fatal("a headless terminal wrote to the clipboard")
 	}
 }

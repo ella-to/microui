@@ -1,6 +1,7 @@
 package renderer
 
 import (
+	"encoding/base64"
 	"errors"
 	"io"
 	"os"
@@ -272,6 +273,15 @@ func (t *Terminal) Wake() <-chan struct{} { return t.wake }
 // Invalidate implements Invalidator: it redraws without waiting for Run's next
 // tick. Safe from any goroutine.
 func (t *Terminal) Invalidate() { t.signalWake() }
+
+// SetClipboard implements Clipboarder with the OSC 52 escape sequence, which
+// most terminals support (some only once enabled in their settings) and which
+// works over SSH.
+func (t *Terminal) SetClipboard(text string) {
+	if t.interactive {
+		io.WriteString(t.out, "\x1b]52;c;"+base64.StdEncoding.EncodeToString([]byte(text))+"\x07")
+	}
+}
 
 // Err implements Errer: it reports an input or output failure that ended the
 // session, or nil after a normal quit.

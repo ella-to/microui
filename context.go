@@ -37,7 +37,7 @@ type textEdit struct {
 	id     ID
 	cursor int  // rune index of the insertion point
 	anchor int  // other end of the selection; == cursor when none
-	scroll int  // text units scrolled off the left edge
+	scroll int  // text units scrolled off the left edge (the top, if multi-line)
 	drag   bool // a mouse selection drag is in progress
 
 	// double-click tracking, in wall-clock time (see now).
@@ -76,6 +76,10 @@ type Context struct {
 	TextWidth  func(font Font, str string) int
 	TextHeight func(font Font) int
 	DrawFrame  func(c *Context, rect Rect, colorid ColorID)
+
+	// SetClipboard puts text on the system clipboard; nil if there is none.
+	// renderer.Connect sets it. Call Copy rather than this.
+	SetClipboard func(text string)
 
 	// Widgets is the set of controls the renderer realizes as native widgets.
 	// renderer.Connect sets it; the zero value draws everything.

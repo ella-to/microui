@@ -274,6 +274,11 @@ const (
 	KeyEscape
 	KeyPageUp
 	KeyPageDown
+	// KeyCopy and KeyCut copy a text field's selection to the clipboard, and
+	// KeyCut removes it. Pasting arrives as text. Like KeySelectAll, they are
+	// bits of their own so backends can map whatever chord is native.
+	KeyCopy
+	KeyCut
 )
 
 // PasswordMask is the rune drawn per input rune by textboxes with

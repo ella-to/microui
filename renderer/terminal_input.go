@@ -45,7 +45,7 @@ type parseResult struct {
 	n        int         // bytes consumed
 	split    bool        // stopped at a batch boundary: more complete input pending
 	escWait  bool        // an incomplete escape sequence is waiting for bytes
-	quit     bool        // Ctrl-C
+	quit     bool        // Ctrl-C, unless it copied
 	suspend  bool        // Ctrl-Z
 	redraw   bool        // Ctrl-L
 	heldMods microui.Key // modifiers held down for a mouse click this frame
@@ -107,6 +107,10 @@ func (p *inputParser) parse(ctx *microui.Context, buf []byte, now time.Time) par
 		if tok.n == 0 {
 			res.escWait = buf[res.n] == 0x1b
 			return res
+		}
+		if tok.quit && ctx.TextSelected() {
+			// Ctrl-C with text selected copies it, as it does elsewhere
+			tok = token{n: tok.n, kind: evKey, key: microui.KeyCopy}
 		}
 		if b.conflicts(tok.kind) {
 			res.split = true
@@ -318,6 +322,8 @@ func control(c byte) token {
 		return token{redraw: true}
 	case 0x01: // Ctrl-A: select all in a focused textbox
 		return token{kind: evKey, key: microui.KeySelectAll}
+	case 0x18: // Ctrl-X
+		return token{kind: evKey, key: microui.KeyCut}
 	case '\t':
 		return token{kind: evKey, key: microui.KeyTab}
 	case '\r', '\n':
@@ -462,9 +468,9 @@ func keypad(cp int) (microui.Key, string) {
 	return 0, ""
 }
 
-// paste decodes a bracketed paste, delivering it as text. Newlines and tabs
-// become spaces (the built-in textbox is single-line) and other control
-// characters are dropped.
+// paste decodes a bracketed paste, delivering it as text. Line breaks become
+// newlines (single-line fields make spaces of them), tabs become spaces, and
+// other control characters are dropped.
 func paste(buf []byte) token {
 	body := buf[len(pasteStart):]
 	end := bytes.Index(body, pasteEndBytes)
@@ -477,18 +483,23 @@ func paste(buf []byte) token {
 	}
 	s := strings.Map(func(r rune) rune {
 		switch {
-		case r == '\n' || r == '\t':
+		case r == '\n':
+			return r
+		case r == '\t':
 			return ' '
 		case r < 0x20 || r == 0x7f:
 			return -1
 		}
 		return r
-	}, strings.ReplaceAll(string(body[:end]), "\r\n", "\n"))
+	}, pastedBreaks.Replace(string(body[:end])))
 	if s == "" {
 		return token{n: n}
 	}
 	return token{n: n, kind: evText, text: s}
 }
+
+// pastedBreaks normalizes line breaks; terminals paste them as \r.
+var pastedBreaks = strings.NewReplacer("\r\n", "\n", "\r", "\n")
 
 // mouse decodes an SGR mouse report "cb;cx;cy".
 func mouse(params []byte, press bool) token {

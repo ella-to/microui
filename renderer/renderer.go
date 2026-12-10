@@ -128,6 +128,12 @@ type SafeAreaer interface {
 	SafeArea() microui.Insets
 }
 
+// Clipboarder is an optional Renderer extension for backends that can put
+// text on the system clipboard (see microui.Context.Copy).
+type Clipboarder interface {
+	SetClipboard(text string)
+}
+
 // Waker is an optional Driver extension. Run selects on the returned channel
 // alongside its frame ticker, so a driver that signals it whenever input
 // arrives gets an immediate redraw instead of waiting for the next tick.
@@ -160,6 +166,9 @@ type Errer interface {
 func Connect(ctx *microui.Context, r Renderer) {
 	ctx.TextWidth = r.TextWidth
 	ctx.TextHeight = r.TextHeight
+	if cb, ok := r.(Clipboarder); ok {
+		ctx.SetClipboard = cb.SetClipboard
+	}
 	if n, ok := r.(NativeRenderer); ok {
 		ctx.Widgets = n.Widgets()
 	}
