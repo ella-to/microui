@@ -34,10 +34,10 @@ const (
 // a slice index instead of a pointer.
 type Command struct {
 	Type  CommandType
-	Rect  Rect  // Clip, Rect, Icon
-	Color Color // Rect, Text, Icon
-	jump  int32 // CommandJump: destination index into commandList (packs into Color's padding)
-	Pos   Vec2  // Text
+	Rect  Rect   // Clip, Rect, Icon
+	Color Color  // Rect, Text, Icon
+	jump  int32  // CommandJump: destination index into commandList (packs into Color's padding)
+	Pos   Vec2   // Text
 	Str   string // Text
 	Font  Font   // Text
 	Icon  Icon   // Icon
