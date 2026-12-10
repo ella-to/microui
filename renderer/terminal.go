@@ -197,6 +197,30 @@ func (t *Terminal) DrawIcon(id microui.Icon, rect microui.Rect, color microui.Co
 	t.back.drawIconClipped(id, rect, t.clip, color)
 }
 
+// draw is Draw for a Terminal, without a call per command.
+func (t *Terminal) draw(ctx *microui.Context, bg microui.Color) {
+	back := t.back
+	back.clear(bg.WithAlpha(255))
+	bounds := back.bounds()
+	clip := bounds
+	for cmd := range ctx.Commands() {
+		switch cmd.Type {
+		case microui.CommandClip:
+			clip = cmd.Rect.Intersect(bounds)
+		case microui.CommandRect:
+			if cmd.Color.A == 0 {
+				continue
+			}
+			back.fillRectClipped(cmd.Rect, clip, cmd.Color)
+		case microui.CommandText:
+			back.drawTextClipped(cmd.Str, cmd.Pos, clip, cmd.Color)
+		case microui.CommandIcon:
+			back.drawIconClipped(cmd.Icon, cmd.Rect, clip, cmd.Color)
+		}
+	}
+	t.clip = clip
+}
+
 // Text returns the current surface as plain text, one line per row. It is
 // meant for tests: paint a frame into a NewHeadless terminal and assert on
 // what a user would see.
