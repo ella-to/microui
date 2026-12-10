@@ -304,7 +304,10 @@ type Style struct {
 	// microui. A terminal sets it to 1 so trees stay compact. Controls
 	// following a header still default to the normal control height.
 	HeaderHeight int
-	Colors       [ColorMax]Color
+	// LineSpacing is the gap between the lines of wrapped Text. 0 means the
+	// same as Spacing, like microui; a negative value means none.
+	LineSpacing int
+	Colors      [ColorMax]Color
 }
 
 // DefaultStyle returns a copy of microui's default style.

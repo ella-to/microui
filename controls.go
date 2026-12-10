@@ -133,6 +133,10 @@ func (c *Context) Text(text string) {
 	cr := c.GetClipRect()
 	c.LayoutBeginColumn()
 	c.layoutRowSingle(-1, th)
+	spacing := c.Style.Spacing
+	if ls := c.Style.LineSpacing; ls != 0 {
+		c.Style.Spacing = max(ls, 0)
+	}
 	for {
 		nl := strings.IndexByte(text, '\n')
 		if nl < 0 {
@@ -142,6 +146,9 @@ func (c *Context) Text(text string) {
 		c.wrapLine(font, text[:nl], color, spaceW, th, cr)
 		text = text[nl+1:]
 	}
+	// what follows the paragraph is a full Spacing away again
+	c.getLayout().nextRow += spacing - c.Style.Spacing
+	c.Style.Spacing = spacing
 	c.LayoutEndColumn()
 }
 
@@ -184,7 +191,13 @@ func (c *Context) wrapLine(font Font, line string, color Color, spaceW, th int, 
 
 // Label draws a single-line, left-aligned text label in the next layout cell.
 func (c *Context) Label(text string) {
-	c.DrawControlText(text, c.LayoutNext(), ColorText, 0)
+	c.LabelEx(text, 0)
+}
+
+// LabelEx draws a single-line label aligned per opt (OptAlignCenter,
+// OptAlignRight, or left by default).
+func (c *Context) LabelEx(text string, opt Option) {
+	c.DrawControlText(text, c.LayoutNext(), ColorText, opt)
 }
 
 // Button draws a clickable, center-aligned button. The result is Submitted

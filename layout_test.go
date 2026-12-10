@@ -133,3 +133,33 @@ func TestScreenStaysBehindWindows(t *testing.T) {
 		t.Fatalf("screen at z %d is not behind window at %d", s, w)
 	}
 }
+
+func TestLineSpacing(t *testing.T) {
+	for _, tt := range []struct{ spacing, wantLine, wantAfter int }{
+		{0, 20, 60}, // like microui
+		{2, 12, 44},
+		{-1, 10, 40},
+	} {
+		c := layoutCtx()
+		c.Style.LineSpacing = tt.spacing
+		screen(c, func() {
+			c.LayoutRow([]int{-1}, 10)
+			c.Text("a\nb\nc")
+			if got := c.LayoutNext().Y; got != tt.wantAfter {
+				t.Errorf("LineSpacing %d: next control at %d, want %d", tt.spacing, got, tt.wantAfter)
+			}
+		})
+		var ys []int
+		for cmd := range c.Commands() {
+			if cmd.Type == CommandText {
+				ys = append(ys, cmd.Pos.Y)
+			}
+		}
+		if len(ys) != 3 || ys[1]-ys[0] != tt.wantLine {
+			t.Errorf("LineSpacing %d: lines at %v, want %d apart", tt.spacing, ys, tt.wantLine)
+		}
+		if c.Style.Spacing != 10 {
+			t.Error("Text changed Style.Spacing")
+		}
+	}
+}
