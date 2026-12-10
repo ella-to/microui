@@ -1,0 +1,115 @@
+package main
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"ella.to/microui"
+	"ella.to/microui/renderer"
+)
+
+// testApp returns the app and a function running one frame of it on a
+// headless terminal, returning what that shows.
+func testApp(w, h int) (*app, func() string, *microui.Context) {
+	a := newApp(func() {})
+	a.saveTime = 0
+	term := renderer.NewHeadless(w, h)
+	ctx := microui.New()
+	renderer.Connect(ctx, term)
+	st := term.Style()
+	ctx.Style = &st
+	frame := func() string {
+		ctx.InputViewport(w, h, microui.Insets{})
+		ctx.Begin()
+		a.ui(ctx)
+		ctx.End()
+		renderer.Draw(term, ctx, term.Background())
+		return term.Text()
+	}
+	return a, frame, ctx
+}
+
+func TestLayoutLinesUp(t *testing.T) {
+	for _, width := range []int{60, 61, 80, 137} {
+		a, frame, ctx := testApp(width, 100)
+		frame()
+		frame() // scrollbars settle
+		c := a.cells
+		if len(c) != 11 {
+			t.Fatalf("%d cells, want 11", len(c))
+		}
+		right := c[2].X + c[2].W
+		for _, i := range []int{4, 6, 8, 10} { // the last cell of every row
+			if got := c[i].X + c[i].W; got != right {
+				t.Errorf("width %d: cell %d ends at %d, the first row at %d", width, i, got, right)
+			}
+		}
+		// Widest and narrowest third differ by rounding alone.
+		if d := max(c[0].W, c[1].W, c[2].W) - min(c[0].W, c[1].W, c[2].W); d > 1 {
+			t.Errorf("width %d: thirds are %d, %d, %d", width, c[0].W, c[1].W, c[2].W)
+		}
+		// The tall column and the stack beside it start and end together.
+		tall, top, bottom := c[7], c[8], c[9]
+		if tall.Y != top.Y || top.X != tall.X+tall.W+ctx.Style.Spacing {
+			t.Errorf("width %d: column %v is not beside stack %v", width, tall, top)
+		}
+		if bottom.Y+bottom.H != tall.Y+tall.H {
+			t.Errorf("width %d: column ends at %d but stack at %d", width, tall.Y+tall.H, bottom.Y+bottom.H)
+		}
+	}
+}
+
+func TestSave(t *testing.T) {
+	a, frame, ctx := testApp(80, 60)
+	a.saveTime = time.Hour // it never finishes by itself
+	if s := frame(); !strings.Contains(s, "Nothing saved yet") {
+		t.Fatalf("first frame shows\n%s", s)
+	}
+	click(t, ctx, frame, "Save")
+	if !a.saving {
+		t.Fatal("clicking Save did nothing")
+	}
+	if s := frame(); !strings.Contains(s, "Saving...") {
+		t.Fatalf("while saving:\n%s", s)
+	}
+	a.saved <- struct{}{} // now it does
+	if s := frame(); a.saving || !strings.Contains(s, "Saved") {
+		t.Fatalf("after saving:\n%s", s)
+	}
+}
+
+func TestTap(t *testing.T) {
+	a, frame, ctx := testApp(80, 60)
+	frame()
+	click(t, ctx, frame, "Tap me")
+	click(t, ctx, frame, "Tap me")
+	if s := frame(); a.taps != 2 || !strings.Contains(s, "Tapped 2 times") {
+		t.Fatalf("after two taps:\n%s", s)
+	}
+	click(t, ctx, frame, "Reset")
+	if a.taps != 0 {
+		t.Fatal("Reset did nothing")
+	}
+}
+
+// click presses the mouse on the first occurrence of label on screen.
+func click(t *testing.T, ctx *microui.Context, frame func() string, label string) {
+	t.Helper()
+	for y, line := range strings.Split(frame(), "\n") {
+		i := strings.Index(line, label)
+		if i < 0 {
+			continue
+		}
+		x := renderer.StringWidth(line[:i])
+		ctx.InputMouseMove(x, y)
+		frame()
+		frame()
+		ctx.InputMouseDown(x, y, microui.MouseLeft)
+		frame()
+		ctx.InputMouseUp(x, y, microui.MouseLeft)
+		frame()
+		return
+	}
+	t.Fatalf("no %q on screen", label)
+}
