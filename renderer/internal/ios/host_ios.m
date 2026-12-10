@@ -9,10 +9,11 @@
 
 // Implemented in Go.
 extern void muiGoEvent(int32_t kind, int32_t slot, float a, float b, float c, float d, float e, float f);
+extern void muiGoEdit(int32_t slot, char *s, int n);
 extern void muiGoFrame(void);
 
-enum { EvViewport = 2, EvAction, EvScroll, EvMove, EvDown, EvUp };
-enum { KindGroup = 1, KindClip, KindScroll, KindButton, KindBox, KindText, KindIcon };
+enum { EvViewport = 2, EvAction, EvScroll, EvMove, EvDown, EvUp, EvFocus = 10 };
+enum { KindGroup = 1, KindClip, KindScroll, KindButton, KindBox, KindText, KindIcon, KindField, KindArea };
 enum { OpCreate = 1, OpRemove, OpMove, OpProps, OpBackground };
 enum {
   PropFrame = 1 << 0,
@@ -26,6 +27,10 @@ enum {
   PropIcon = 1 << 8,
   PropContent = 1 << 9,
   PropScroll = 1 << 10,
+  PropPad = 1 << 11,
+  PropHint = 1 << 12,
+  PropTraits = 1 << 13,
+  PropAccent = 1 << 14,
 };
 enum {
   StateLoading = 1 << 0,
@@ -33,6 +38,13 @@ enum {
   StatePlatformLook = 1 << 2,
   StateAlignCenter = 1 << 3,
   StateAlignRight = 1 << 4,
+  StateFocused = 1 << 5,
+};
+enum {
+  TraitNoCorrect = 1 << 16,
+  TraitPassword = 1 << 17,
+  TraitReadOnly = 1 << 18,
+  TraitSelectOnFocus = 1 << 19,
 };
 
 static UIView *root;                       // the surface
@@ -154,7 +166,7 @@ static void pointer(int kind, NSSet<UITouch *> *touches) {
 @property(nonatomic) NSString *label;
 @property(nonatomic) UIFont *face;
 @property(nonatomic) UIColor *ink, *fill, *hover, *press, *line;
-@property(nonatomic) CGFloat radius;
+@property(nonatomic) CGFloat radius, pad;
 @property(nonatomic) uint32_t bits; // StateLoading...
 @property(nonatomic) UIActivityIndicatorView *spinner;
 @property(nonatomic) BOOL pointed; // a trackpad or mouse is over it
@@ -163,7 +175,7 @@ static void pointer(int kind, NSSet<UITouch *> *touches) {
 @implementation MUIButton
 @synthesize slot;
 
-static const CGFloat spinnerGap = 8, buttonPad = 12;
+static const CGFloat spinnerGap = 8;
 
 - (instancetype)init {
   // UIControlEventPrimaryActionTriggered also covers keyboards and VoiceOver.
@@ -264,10 +276,10 @@ static const CGFloat spinnerGap = 8, buttonPad = 12;
   CGSize size = self.bounds.size;
   CGFloat spin = self.spinner.bounds.size.width, gap = self.spinner && self.label.length ? spinnerGap : 0;
   CGSize t = self.label.length ? [self.titleLabel sizeThatFits:size] : CGSizeZero;
-  CGFloat w = MAX(MIN(t.width, size.width - 2 * buttonPad - spin - gap), 0), all = spin + gap + w;
-  CGFloat x = buttonPad;
+  CGFloat w = MAX(MIN(t.width, size.width - 2 * self.pad - spin - gap), 0), all = spin + gap + w;
+  CGFloat x = self.pad;
   if (self.bits & StateAlignCenter) x = (size.width - all) / 2;
-  else if (self.bits & StateAlignRight) x = size.width - buttonPad - all;
+  else if (self.bits & StateAlignRight) x = size.width - self.pad - all;
   self.spinner.center = CGPointMake(x + spin / 2, size.height / 2);
   self.titleLabel.frame = CGRectMake(x + spin + gap, (size.height - t.height) / 2, w, t.height);
 }
@@ -292,7 +304,10 @@ static const CGFloat spinnerGap = 8, buttonPad = 12;
 }
 
 // A drag that starts on a button scrolls rather than presses it.
-- (BOOL)touchesShouldCancelInContentView:(UIView *)view { return YES; }
+// Text fields keep theirs, for moving the caret and selecting.
+- (BOOL)touchesShouldCancelInContentView:(UIView *)view {
+  return [view isKindOfClass:MUIButton.class] || [super touchesShouldCancelInContentView:view];
+}
 
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
   if (self.slot < 0) return;
@@ -303,6 +318,287 @@ static const CGFloat spinnerGap = 8, buttonPad = 12;
   muiGoEvent(EvScroll, self.slot, x, y, 0, 0, 0, 0);
 }
 @end
+
+// ---- text fields ----------------------------------------------------------------
+
+// What a field looks like and how it is typed in, shared by the two kinds.
+@interface MUIFieldStyle : NSObject
+@property(nonatomic) UIFont *face;
+@property(nonatomic) UIColor *ink, *fill, *hover, *press, *line, *caret;
+@property(nonatomic) CGFloat radius, pad;
+@property(nonatomic) uint32_t bits, traits;
+@property(nonatomic) NSString *hint;
+@end
+
+@implementation MUIFieldStyle
+- (BOOL)themed { return (self.bits & StatePlatformLook) == 0; }
+
+// paint draws the background, which depends on whether v is being edited.
+- (void)paint:(UIView *)v {
+  if (!self.themed) return;
+  BOOL on = v.isFirstResponder;
+  BOOL bordered = CGColorGetAlpha(self.line.CGColor) > 0;
+  v.backgroundColor = on ? self.press : self.fill;
+  v.layer.cornerRadius = MIN(self.radius, MIN(v.bounds.size.width, v.bounds.size.height) / 2);
+  v.layer.cornerCurve = kCACornerCurveContinuous;
+  v.layer.borderWidth = on ? 1.5 : bordered ? 1 : 0;
+  v.layer.borderColor = (on ? self.caret : self.line).CGColor;
+  v.tintColor = self.caret; // also the selection
+  v.alpha = self.bits & StateDisabled ? 0.45 : 1;
+}
+
+- (NSTextAlignment)alignment {
+  return self.bits & StateAlignCenter  ? NSTextAlignmentCenter
+         : self.bits & StateAlignRight ? NSTextAlignmentRight
+                                       : NSTextAlignmentNatural;
+}
+
+- (NSAttributedString *)placeholder {
+  NSMutableParagraphStyle *p = [NSMutableParagraphStyle new];
+  p.alignment = self.alignment;
+  NSMutableDictionary *a = [@{NSParagraphStyleAttributeName : p} mutableCopy];
+  if (self.themed) {
+    if (self.face) a[NSFontAttributeName] = self.face;
+    a[NSForegroundColorAttributeName] = [self.ink ?: UIColor.labelColor colorWithAlphaComponent:0.45];
+  } else {
+    a[NSForegroundColorAttributeName] = UIColor.placeholderTextColor;
+  }
+  return [[NSAttributedString alloc] initWithString:self.hint ?: @"" attributes:a];
+}
+
+// Configures the keyboard. Values index microui.Keyboard and so on.
+- (void)applyTraits:(id<UITextInputTraits>)v {
+  static const UIKeyboardType keyboards[16] = {
+      UIKeyboardTypeDefault,    UIKeyboardTypeEmailAddress, UIKeyboardTypeURL,      UIKeyboardTypeNumberPad,
+      UIKeyboardTypeDecimalPad, UIKeyboardTypePhonePad,     UIKeyboardTypeWebSearch};
+  static const UIReturnKeyType returns[16] = {UIReturnKeyDefault, UIReturnKeyDone,   UIReturnKeyGo,
+                                              UIReturnKeyNext,    UIReturnKeySearch, UIReturnKeySend};
+  static const UITextAutocapitalizationType caps[16] = {
+      UITextAutocapitalizationTypeSentences, UITextAutocapitalizationTypeNone, UITextAutocapitalizationTypeWords,
+      UITextAutocapitalizationTypeAllCharacters};
+  UITextContentType const contents[] = {@"", UITextContentTypeUsername, UITextContentTypePassword,
+                                        UITextContentTypeNewPassword, UITextContentTypeOneTimeCode,
+                                        UITextContentTypeEmailAddress, UITextContentTypeName,
+                                        UITextContentTypeTelephoneNumber, UITextContentTypeFullStreetAddress};
+  uint32_t t = self.traits, fill = (t >> 12) & 15;
+  BOOL secret = (t & TraitPassword) != 0, fix = !secret && !(t & TraitNoCorrect);
+  v.keyboardType = keyboards[t & 15];
+  v.returnKeyType = returns[(t >> 4) & 15];
+  v.autocapitalizationType = secret ? UITextAutocapitalizationTypeNone : caps[(t >> 8) & 15];
+  v.textContentType = fill < sizeof contents / sizeof *contents ? contents[fill] : @"";
+  v.autocorrectionType = fix ? UITextAutocorrectionTypeDefault : UITextAutocorrectionTypeNo;
+  v.spellCheckingType = fix ? UITextSpellCheckingTypeDefault : UITextSpellCheckingTypeNo;
+  if (v.secureTextEntry != secret) v.secureTextEntry = secret;
+}
+@end
+
+// The field being edited, if any.
+static __weak UIView<MUIView> *editing;
+
+static void edited(UIView<MUIView> *v, NSString *text) {
+  if (v.slot < 0) return;
+  const char *s = text.UTF8String ?: "";
+  muiGoEdit(v.slot, (char *)s, (int)strlen(s));
+}
+
+static void reveal(void);
+
+static void focused(UIView<MUIView> *v, BOOL on) {
+  if (on) {
+    editing = v;
+    dispatch_async(dispatch_get_main_queue(), ^{ reveal(); }); // after the keyboard, if any, is known
+  }
+  else if (editing == v) editing = nil;
+  if (v.slot >= 0) muiGoEvent(EvFocus, v.slot, on, 0, 0, 0, 0, 0);
+}
+
+static void submitted(UIView<MUIView> *v) {
+  if (v.slot < 0) return;
+  CGPoint p = [v convertPoint:CGPointMake(CGRectGetMidX(v.bounds), CGRectGetMidY(v.bounds)) toView:root];
+  muiGoEvent(EvAction, v.slot, p.x, p.y, 1, 0, 0, 0);
+}
+
+// A text field of either kind.
+@protocol MUIEditable <MUIView>
+@property(nonatomic, readonly) MUIFieldStyle *look;
+- (void)restyle;
+- (void)show:(NSString *)text; // replaces the text, leaving the caret where it was
+@end
+
+// Keeps the caret of v where it is while change replaces its text.
+static void keepingCaret(UIView<UITextInput> *v, void (^change)(void)) {
+  UITextRange *sel = v.isFirstResponder ? v.selectedTextRange : nil;
+  NSInteger from = sel ? [v offsetFromPosition:v.beginningOfDocument toPosition:sel.start] : 0;
+  NSInteger to = sel ? [v offsetFromPosition:v.beginningOfDocument toPosition:sel.end] : 0;
+  change();
+  if (!sel) return;
+  UITextPosition *a = [v positionFromPosition:v.beginningOfDocument offset:from] ?: v.endOfDocument;
+  UITextPosition *b = [v positionFromPosition:v.beginningOfDocument offset:to] ?: v.endOfDocument;
+  v.selectedTextRange = [v textRangeFromPosition:a toPosition:b];
+}
+
+@interface MUIField : UITextField <MUIEditable, UITextFieldDelegate>
+@end
+
+@implementation MUIField
+@synthesize slot, look;
+
+- (instancetype)init {
+  if ((self = [super initWithFrame:CGRectZero])) {
+    look = [MUIFieldStyle new];
+    self.delegate = self;
+    [self addTarget:self action:@selector(changed) forControlEvents:UIControlEventEditingChanged];
+  }
+  return self;
+}
+
+- (void)restyle {
+  BOOL themed = look.themed;
+  self.borderStyle = themed ? UITextBorderStyleNone : UITextBorderStyleRoundedRect;
+  self.font = themed ? look.face : [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+  self.textColor = themed ? look.ink : UIColor.labelColor;
+  self.textAlignment = look.alignment;
+  self.attributedPlaceholder = look.placeholder;
+  self.enabled = !(look.bits & StateDisabled);
+  if (!themed) {
+    self.backgroundColor = UIColor.secondarySystemBackgroundColor;
+    self.layer.cornerRadius = 0;
+    self.layer.borderWidth = 0;
+    self.tintColor = nil;
+    self.alpha = 1;
+  }
+  [look paint:self];
+}
+
+- (CGRect)textRectForBounds:(CGRect)b {
+  return look.themed ? CGRectInset(b, MIN(look.pad, b.size.width / 2), 0) : [super textRectForBounds:b];
+}
+- (CGRect)editingRectForBounds:(CGRect)b { return [self textRectForBounds:b]; }
+- (CGRect)placeholderRectForBounds:(CGRect)b { return [self textRectForBounds:b]; }
+
+- (void)show:(NSString *)text {
+  if ([self.text isEqualToString:text]) return;
+  keepingCaret(self, ^{ self.text = text; });
+}
+
+- (void)changed { edited(self, self.text); }
+
+- (BOOL)textField:(UITextField *)f shouldChangeCharactersInRange:(NSRange)r replacementString:(NSString *)s {
+  return !(look.traits & TraitReadOnly);
+}
+- (void)textFieldDidBeginEditing:(UITextField *)f {
+  focused(self, YES);
+  [look paint:self];
+  // Once UIKit is done placing the caret where the touch was.
+  if (look.traits & TraitSelectOnFocus)
+    dispatch_async(dispatch_get_main_queue(), ^{ [self selectAll:nil]; });
+}
+- (void)textFieldDidEndEditing:(UITextField *)f {
+  focused(self, NO);
+  [look paint:self];
+}
+- (BOOL)textFieldShouldReturn:(UITextField *)f {
+  submitted(self);
+  return NO;
+}
+
+// A field that is read-only, yet can be selected and copied from, shows no
+// keyboard and offers nothing that changes it.
+- (UIView *)inputView { return look.traits & TraitReadOnly ? [UIView new] : [super inputView]; }
+- (BOOL)canPerformAction:(SEL)action withSender:(id)sender {
+  if (look.traits & TraitReadOnly && (action == @selector(cut:) || action == @selector(paste:) || action == @selector(delete:)))
+    return NO;
+  return [super canPerformAction:action withSender:sender];
+}
+@end
+
+@interface MUIArea : UITextView <MUIEditable, UITextViewDelegate>
+@property(nonatomic) UILabel *hint;
+@end
+
+@implementation MUIArea
+@synthesize slot, look;
+
+- (instancetype)init {
+  if ((self = [super initWithFrame:CGRectZero textContainer:nil])) {
+    look = [MUIFieldStyle new];
+    self.delegate = self;
+    self.textContainer.lineFragmentPadding = 0;
+    self.hint = [UILabel new];
+    self.hint.numberOfLines = 0;
+    [self addSubview:self.hint];
+  }
+  return self;
+}
+
+- (void)restyle {
+  BOOL themed = look.themed;
+  CGFloat pad = themed ? look.pad : 8;
+  self.textContainerInset = UIEdgeInsetsMake(pad, pad, pad, pad);
+  self.font = themed ? look.face : [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+  self.textColor = themed ? look.ink : UIColor.labelColor;
+  self.textAlignment = look.alignment;
+  self.hint.attributedText = look.placeholder;
+  if (!themed) self.hint.font = self.font;
+  self.hint.hidden = self.text.length > 0;
+  self.editable = !(look.bits & StateDisabled) && !(look.traits & TraitReadOnly);
+  self.selectable = !(look.bits & StateDisabled);
+  if (!themed) {
+    self.backgroundColor = UIColor.secondarySystemBackgroundColor;
+    self.layer.cornerRadius = 8;
+    self.layer.borderWidth = 0;
+    self.tintColor = nil;
+    self.alpha = 1;
+  }
+  [look paint:self];
+  [self setNeedsLayout];
+}
+
+- (void)layoutSubviews {
+  [super layoutSubviews];
+  UIEdgeInsets i = self.textContainerInset;
+  CGFloat w = MAX(self.bounds.size.width - i.left - i.right, 0);
+  CGFloat h = [self.hint sizeThatFits:CGSizeMake(w, CGFLOAT_MAX)].height;
+  self.hint.frame = CGRectMake(i.left, i.top, w, h);
+}
+
+- (void)show:(NSString *)text {
+  if ([self.text isEqualToString:text]) return;
+  keepingCaret(self, ^{ self.text = text; });
+  self.hint.hidden = text.length > 0;
+}
+
+- (void)textViewDidChange:(UITextView *)t {
+  self.hint.hidden = self.text.length > 0;
+  edited(self, self.text);
+}
+- (void)textViewDidBeginEditing:(UITextView *)t {
+  focused(self, YES);
+  [look paint:self];
+  if (look.traits & TraitSelectOnFocus)
+    dispatch_async(dispatch_get_main_queue(), ^{ [self selectAll:nil]; });
+}
+- (void)textViewDidEndEditing:(UITextView *)t {
+  focused(self, NO);
+  [look paint:self];
+}
+
+// Command-Return submits.
+- (NSArray<UIKeyCommand *> *)keyCommands {
+  return @[ [UIKeyCommand keyCommandWithInput:@"\r" modifierFlags:UIKeyModifierCommand action:@selector(submit)] ];
+}
+- (void)submit { submitted(self); }
+@end
+
+// reveal scrolls the field being edited out from under the keyboard.
+static void reveal(void) {
+  UIView *v = editing;
+  for (UIView *s = v.superview; s; s = s.superview) {
+    if (![s isKindOfClass:MUIScroll.class]) continue;
+    CGRect r = CGRectInset([v convertRect:v.bounds toView:s], 0, -8);
+    [(MUIScroll *)s scrollRectToVisible:r animated:YES];
+  }
+}
 
 // ---- batches -----------------------------------------------------------------
 
@@ -328,6 +624,12 @@ static UIView<MUIView> *create(int slot, int kind) {
     case KindButton:
       v = [MUIButton new];
       break;
+    case KindField:
+      v = [MUIField new];
+      break;
+    case KindArea:
+      v = [MUIArea new];
+      break;
     case KindText: {
       MUIText *t = [MUIText new];
       t.lineBreakMode = NSLineBreakByClipping;
@@ -348,6 +650,11 @@ static UIView<MUIView> *create(int slot, int kind) {
   return v;
 }
 
+// The field to focus or leave once the whole batch is applied. Moving from one
+// to another must not pass through neither: the keyboard would go and come
+// back.
+static UIView *focusOn, *focusOff;
+
 // body returns the view that holds v's children.
 static UIView *body(UIView *v) {
   return [v isKindOfClass:MUIScroll.class] ? ((MUIScroll *)v).content : v;
@@ -358,6 +665,8 @@ static void props(UIView<MUIView> *v, uint32_t m, Reader *r) {
   MUIIcon *icon = [v isKindOfClass:MUIIcon.class] ? (MUIIcon *)v : nil;
   MUIButton *button = [v isKindOfClass:MUIButton.class] ? (MUIButton *)v : nil;
   MUIScroll *scroll = [v isKindOfClass:MUIScroll.class] ? (MUIScroll *)v : nil;
+  UIView<MUIEditable> *field = [v conformsToProtocol:@protocol(MUIEditable)] ? (UIView<MUIEditable> *)v : nil;
+  MUIFieldStyle *look = field.look;
 
   if (m & PropFrame) {
     int x = i32(r), y = i32(r), w = i32(r), h = i32(r);
@@ -381,11 +690,13 @@ static void props(UIView<MUIView> *v, uint32_t m, Reader *r) {
     NSString *s = string((const char *)r->p, n);
     r->p += (n + 3) & ~3;
     if (text) text.text = s;
+    else if (field) [field show:s];
     else button.label = s;
   }
   if (m & PropFont) {
     UIFont *f = fonts[u32(r)];
     if (text) text.font = f;
+    else if (field) look.face = f;
     else button.face = f;
   }
   if (m & PropInk) {
@@ -393,16 +704,18 @@ static void props(UIView<MUIView> *v, uint32_t m, Reader *r) {
     if (text) text.textColor = c;
     else if (icon) icon.ink = c;
     else if (button) button.ink = c;
+    else if (field) look.ink = c;
     else v.backgroundColor = c;
   }
   if (m & PropFill) {
-    button.fill = color(u32(r));
-    button.hover = color(u32(r));
-    button.press = color(u32(r));
-    button.line = color(u32(r));
+    UIColor *fill = color(u32(r)), *hover = color(u32(r)), *press = color(u32(r)), *line = color(u32(r));
+    button.fill = look.fill = fill;
+    button.hover = look.hover = hover;
+    button.press = look.press = press;
+    button.line = look.line = line;
   }
-  if (m & PropRadius) button.radius = u32(r);
-  if (m & PropState) button.bits = u32(r);
+  if (m & PropRadius) button.radius = look.radius = u32(r);
+  if (m & PropState) button.bits = look.bits = u32(r);
   if (m & PropIcon) icon.icon = i32(r);
   if (m & PropContent) {
     int w = i32(r), h = i32(r);
@@ -413,10 +726,32 @@ static void props(UIView<MUIView> *v, uint32_t m, Reader *r) {
     int x = i32(r), y = i32(r);
     scroll.contentOffset = CGPointMake(x, y);
   }
+  if (m & PropPad) button.pad = look.pad = i32(r);
+  if (m & PropHint) {
+    int n = i32(r);
+    look.hint = string((const char *)r->p, n);
+    r->p += (n + 3) & ~3;
+  }
+  if (m & PropTraits) {
+    look.traits = u32(r);
+    [look applyTraits:(id<UITextInputTraits>)field];
+    if (field.isFirstResponder) [field reloadInputViews];
+  }
+  if (m & PropAccent) {
+    look.caret = color(u32(r));
+    u32(r); // UIKit derives the selection's color from the caret's
+  }
 
   if (text && m & (PropFrame | PropClip)) [text place];
   if (icon) [icon place];
   if (button) [button restyle];
+  if (field && m & ~(PropText)) [field restyle];
+  if (field && m & PropState) {
+    // Only when Go says so: it is not told again what it did not change.
+    BOOL want = (look.bits & StateFocused) != 0;
+    if (want && !field.isFirstResponder) focusOn = field;
+    if (!want && field.isFirstResponder) focusOff = field;
+  }
 }
 
 static void setBackground(uint32_t c) {
@@ -470,6 +805,10 @@ void muiApply(const uint8_t *ops, int n) {
     }
   }];
   [CATransaction commit];
+  UIView *on = focusOn, *off = focusOff;
+  focusOn = focusOff = nil;
+  if (on) [on becomeFirstResponder];
+  else if (off) [off resignFirstResponder];
 }
 
 // ---- text --------------------------------------------------------------------
@@ -507,6 +846,8 @@ double muiDefineFont(int32_t id, double size, int weight, bool italic, const cha
 double muiTextWidth(int32_t font, const char *s, int n) {
   return [string(s, n) sizeWithAttributes:fontAttrs[font]].width;
 }
+
+void muiSetClipboard(const char *s, int n) { UIPasteboard.generalPasteboard.string = string(s, n); }
 
 // ---- frames ------------------------------------------------------------------
 
@@ -547,17 +888,55 @@ void muiRequestFrame(void) {
 
 // ---- app ---------------------------------------------------------------------
 
-@interface MUIController : UIViewController
+@interface MUIController : UIViewController <UIGestureRecognizerDelegate>
+@property(nonatomic) CGFloat covered; // how much of the bottom the keyboard covers
 @end
 
 @implementation MUIController
 - (void)loadView { self.view = root; }
 
+- (void)viewDidLoad {
+  [super viewDidLoad];
+  [NSNotificationCenter.defaultCenter addObserver:self
+                                         selector:@selector(keyboard:)
+                                             name:UIKeyboardWillChangeFrameNotification
+                                           object:nil];
+  // A tap on nothing in particular puts the keyboard away.
+  UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped)];
+  tap.cancelsTouchesInView = NO;
+  tap.delegate = self;
+  [root addGestureRecognizer:tap];
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)touch {
+  for (UIView *v = touch.view; v; v = v.superview)
+    if ([v isKindOfClass:UIControl.class] || [v isKindOfClass:MUIArea.class]) return NO;
+  return YES;
+}
+
+- (void)tapped { [root endEditing:YES]; }
+
+- (void)keyboard:(NSNotification *)n {
+  CGRect k = [n.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
+  k = [root convertRect:k fromCoordinateSpace:root.window.screen.coordinateSpace];
+  CGFloat covered = MAX(CGRectGetMaxY(root.bounds) - MAX(k.origin.y, 0), 0);
+  // One floating or moved off the bottom covers nothing in particular.
+  if (CGRectGetMaxY(k) < CGRectGetMaxY(root.bounds) - 1) covered = 0;
+  if (covered == self.covered) return;
+  self.covered = covered;
+  [self viewport];
+  if (covered > 0) reveal();
+}
+
 - (void)viewDidLayoutSubviews {
   [super viewDidLayoutSubviews];
+  [self viewport];
+}
+
+- (void)viewport {
   CGSize s = self.view.bounds.size;
   UIEdgeInsets i = self.view.safeAreaInsets;
-  muiGoEvent(EvViewport, 0, s.width, s.height, i.top, i.right, i.bottom, i.left);
+  muiGoEvent(EvViewport, 0, s.width, s.height, i.top, i.right, MAX(i.bottom, self.covered), i.left);
   muiGoFrame(); // in time for this layout, so rotating never shows a stale one
 }
 

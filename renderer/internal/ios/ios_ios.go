@@ -48,6 +48,11 @@ func (iosHost) Apply(ops []byte) {
 	C.muiApply((*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(ops))), C.int(len(ops)))
 }
 
+func (iosHost) SetClipboard(text string) {
+	p, n := chars(text)
+	C.muiSetClipboard(p, n)
+}
+
 func (iosHost) RequestFrame() { C.muiRequestFrame() }
 
 func (iosHost) Run(h host.Handler) error {
@@ -70,8 +75,10 @@ func muiGoEvent(kind, slot C.int32_t, a, b, c, d, e, f C.float) {
 	})
 }
 
+//export muiGoEdit
+func muiGoEdit(slot C.int32_t, s *C.char, n C.int) {
+	handler.Event(host.Event{Kind: host.Edit, Slot: int32(slot), Text: C.GoStringN(s, n)})
+}
+
 //export muiGoFrame
 func muiGoFrame() { handler.Frame() }
-
-// SetClipboard is yet to come.
-func (iosHost) SetClipboard(string) {}
