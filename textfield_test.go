@@ -168,3 +168,172 @@ func TestTextFieldDoesNotAllocate(t *testing.T) {
 		t.Errorf("%v allocations per idle frame", n)
 	}
 }
+
+// ---- native fields ----------------------------------------------------------------
+
+// nativeForm is two native fields on a screen.
+type nativeForm struct {
+	c         *Context
+	a, b      string
+	f         TextField
+	ids       [2]ID
+	res       [2]Result
+	toB, skip bool // after a is submitted, go to b; leave a out of the UI
+}
+
+func newNativeForm(f TextField) *nativeForm {
+	c := layoutCtx()
+	c.Widgets = Widgets(WidgetScroll, WidgetTextbox, WidgetTextarea)
+	x := &nativeForm{c: c, f: f}
+	x.frame()
+	return x
+}
+
+func (x *nativeForm) frame() {
+	screen(x.c, func() {
+		x.res = [2]Result{}
+		submitted := false
+		if !x.skip {
+			x.res[0] = x.c.TextField(&x.a, x.f)
+			x.ids[0] = x.c.LastID()
+			submitted = x.res[0].Submitted()
+		}
+		x.res[1] = x.c.TextField(&x.b, x.f)
+		x.ids[1] = x.c.LastID()
+		if submitted && x.toB {
+			x.c.SetFocus(x.ids[1])
+		}
+	})
+}
+
+// focused returns which native fields were told to have the keyboard.
+func (x *nativeForm) focused() (got []ID) {
+	for cmd := range x.c.Commands() {
+		if w := x.c.WidgetOf(cmd); w != nil && w.Focused {
+			got = append(got, w.ID)
+		}
+	}
+	return got
+}
+
+func TestNativeEdit(t *testing.T) {
+	x := newNativeForm(TextField{MaxLen: 4})
+	x.c.InputEdit(x.ids[0], "héy")
+	x.frame()
+	if x.a != "héy" || !x.res[0].Changed() || x.b != "" || x.res[1].Changed() {
+		t.Fatalf("after an edit: %q %v, %q %v", x.a, x.res[0], x.b, x.res[1])
+	}
+	x.frame()
+	if x.res[0].Changed() {
+		t.Fatal("one edit changed the field twice")
+	}
+	x.c.InputEdit(x.ids[0], "héy there")
+	x.frame()
+	if x.a != "héy " {
+		t.Fatalf("MaxLen let through %q", x.a)
+	}
+	x.f.ReadOnly = true
+	x.c.InputEdit(x.ids[0], "no")
+	x.frame()
+	x.f = TextField{Opt: OptNoInteract}
+	x.c.InputEdit(x.ids[0], "no")
+	x.c.InputAction(x.ids[0])
+	x.frame()
+	if x.a != "héy " || x.res[0] != 0 {
+		t.Fatalf("a read-only and a disabled field took %q %v", x.a, x.res[0])
+	}
+}
+
+func TestNativeFocusFollowsBothWays(t *testing.T) {
+	x := newNativeForm(TextField{})
+	x.c.InputFocus(x.ids[0], true) // the user taps the field
+	x.frame()
+	if x.c.Focus() != x.ids[0] {
+		t.Fatal("focusing a native field did not focus the control")
+	}
+	x.frame()
+	if got := x.focused(); len(got) != 1 || got[0] != x.ids[0] {
+		t.Fatalf("focused fields %v", got)
+	}
+	x.c.SetFocus(x.ids[1]) // the program moves on
+	x.frame()
+	if got := x.focused(); len(got) != 1 || got[0] != x.ids[1] {
+		t.Fatalf("after SetFocus: focused fields %v", got)
+	}
+	x.c.InputFocus(x.ids[0], false) // late news of the first one's blur
+	x.frame()
+	if x.c.Focus() != x.ids[1] {
+		t.Fatal("losing an old focus cleared the new one")
+	}
+	x.c.InputFocus(x.ids[1], false) // the user dismisses the keyboard
+	x.frame()
+	if x.c.Focus() != 0 || len(x.focused()) != 0 {
+		t.Fatal("focus outlived the keyboard")
+	}
+}
+
+func TestNativeSubmit(t *testing.T) {
+	x := newNativeForm(TextField{})
+	x.c.InputFocus(x.ids[0], true)
+	x.frame()
+	x.c.InputAction(x.ids[0])
+	x.frame()
+	if !x.res[0].Submitted() || x.c.Focus() != 0 {
+		t.Fatalf("Return: %v, focus %v; want it to submit and leave", x.res[0], x.c.Focus())
+	}
+	// Moving on to the next field never shows the first one blurred with
+	// nothing focused, which would drop the keyboard and raise it again.
+	x.toB = true
+	x.c.InputFocus(x.ids[0], true)
+	x.frame()
+	x.c.InputAction(x.ids[0])
+	x.frame()
+	if got := x.focused(); len(got) != 1 || got[0] != x.ids[1] {
+		t.Fatalf("after Return moved on: focused fields %v", got)
+	}
+}
+
+func TestNativeFieldRemovedWhileFocused(t *testing.T) {
+	x := newNativeForm(TextField{})
+	x.c.InputFocus(x.ids[0], true)
+	x.frame()
+	x.skip = true
+	x.frame()
+	if x.c.Focus() != 0 {
+		t.Fatal("a field that is gone has focus")
+	}
+}
+
+// TestFocusedFieldIsNotCulled checks that a field being typed in survives
+// scrolling far away, though others do not.
+func TestFocusedFieldIsNotCulled(t *testing.T) {
+	x := newNativeForm(TextField{Multiline: true})
+	var screenID ID
+	frame := func() (n int) {
+		screen(x.c, func() {
+			screenID = x.c.GetCurrentContainer().idForTest(x.c)
+			x.c.TextField(&x.a, x.f)
+			x.ids[0] = x.c.LastID()
+			x.c.TextField(&x.b, x.f)
+			x.c.LayoutRow([]int{-1}, 50000)
+			x.c.LayoutNext()
+		})
+		for cmd := range x.c.Commands() {
+			if cmd.Type == CommandWidget {
+				n++
+			}
+		}
+		return n
+	}
+	frame()
+	x.c.InputFocus(x.ids[0], true)
+	x.c.InputWidgetScroll(screenID, 0, 20000)
+	frame()
+	if n := frame(); n != 1 {
+		t.Fatalf("%d fields far away, want just the focused one", n)
+	}
+	x.c.InputFocus(x.ids[0], false)
+	if n := frame(); n != 0 {
+		t.Fatalf("%d fields far away, want none", n)
+	}
+}

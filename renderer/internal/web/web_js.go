@@ -99,3 +99,6 @@ func (w *webHost) Run(h host.Handler) error {
 }
 
 func (w *webHost) Stop() { w.stopped.Do(func() { close(w.stop) }) }
+
+// SetClipboard is yet to come.
+func (w *webHost) SetClipboard(string) {}

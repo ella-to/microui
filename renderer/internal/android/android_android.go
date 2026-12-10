@@ -175,3 +175,6 @@ func muiGoFrame() {
 	}
 	h.Frame()
 }
+
+// SetClipboard is yet to come.
+func (androidHost) SetClipboard(string) {}

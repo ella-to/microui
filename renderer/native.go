@@ -30,8 +30,9 @@ var DefaultFont = Font{Size: 16, Weight: 400}
 // and drive it with Run. The unit is the platform's logical pixel (a point,
 // a dp, a CSS pixel).
 //
-// Buttons are native buttons and containers native scroll views, so presses,
-// momentum and accessibility behave as they do in any other app. Everything
+// Buttons, text fields and scrolling containers are the platform's own, so
+// presses, momentum, editing and accessibility behave as they do in any other
+// app. Everything
 // else a UI draws becomes plain native views.
 //
 // Frames run on the UI thread, at the display's refresh rate, only while
@@ -93,6 +94,9 @@ func newNative(h host.Host) *Native {
 // Invalidate requests a frame. Call it, from any goroutine, after changing
 // something the UI shows; nothing else tells an idle UI to redraw.
 func (n *Native) Invalidate() { n.host.RequestFrame() }
+
+// SetClipboard implements Clipboarder.
+func (n *Native) SetClipboard(text string) { n.host.SetClipboard(text) }
 
 // ---- Renderer ---------------------------------------------------------------
 
@@ -194,11 +198,12 @@ func (n *Native) DrawIcon(id microui.Icon, rect microui.Rect, color microui.Colo
 
 // Widgets implements NativeRenderer.
 func (n *Native) Widgets() microui.WidgetSet {
-	return microui.Widgets(microui.WidgetGroup, microui.WidgetClip, microui.WidgetScroll, microui.WidgetButton)
+	return microui.Widgets(microui.WidgetGroup, microui.WidgetClip, microui.WidgetScroll,
+		microui.WidgetButton, microui.WidgetTextbox, microui.WidgetTextarea)
 }
 
 // DrawWidget implements NativeRenderer.
-func (n *Native) DrawWidget(w *microui.Widget) { n.scene.Button(w, n.font(w.Font).id) }
+func (n *Native) DrawWidget(w *microui.Widget) { n.scene.Control(w, n.font(w.Font).id) }
 
 // BeginWidget implements NativeRenderer.
 func (n *Native) BeginWidget(w *microui.Widget) { n.scene.Open(w) }
@@ -231,6 +236,7 @@ type nativeEvent struct {
 	kind host.Kind // 0 is a step
 	id   microui.ID
 	x, y int
+	text string
 }
 
 // Poll feeds pending input to ctx. microui sees input once per frame, so it
@@ -262,6 +268,11 @@ loop:
 			ctx.InputMouseMove(e.x, e.y) // where a popup it opens belongs
 			ctx.InputAction(e.id)
 			break loop
+		case host.Edit:
+			ctx.InputEdit(e.id, e.text)
+			break loop
+		case host.Focus:
+			ctx.InputFocus(e.id, e.x != 0)
 		default:
 			break loop
 		}
@@ -301,12 +312,32 @@ func (n *Native) event(e host.Event) {
 			return
 		}
 		ev.id = id
-		n.queue = append(n.queue, ev)
+		n.queue = append(n.queue, ev, step)
 		if touch {
-			n.queue = append(n.queue, step, away)
+			n.queue = append(n.queue, away)
 		}
 		n.tick() // respond within this display refresh, not the next
 		return
+	case host.Edit:
+		id, ok := n.scene.Lookup(e.Slot)
+		if !ok {
+			return
+		}
+		n.scene.NoteEdit(e.Slot, e.Text)
+		ev.id, ev.text = id, e.Text
+		// The second frame shows what the first did in response, so a program
+		// that amends the edit does so before anyone sees it.
+		n.queue = append(n.queue, ev, step)
+		n.tick()
+		return
+	case host.Focus:
+		id, ok := n.scene.Lookup(e.Slot)
+		if !ok {
+			return
+		}
+		n.scene.NoteFocus(e.Slot, x != 0)
+		ev.id = id
+		n.queue = append(n.queue, ev)
 	case host.Scroll:
 		id, ok := n.scene.Lookup(e.Slot)
 		if !ok {
@@ -444,6 +475,7 @@ func NativeStyle() microui.Style {
 var _ interface {
 	Driver
 	NativeRenderer
+	Clipboarder
 	SafeAreaer
 	looper
 } = (*Native)(nil)

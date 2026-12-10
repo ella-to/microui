@@ -27,6 +27,8 @@ const (
 	Box  // filled rectangle
 	Text // one line of text
 	Icon
+	Textbox
+	Textarea
 )
 
 func (k Kind) container() bool { return k <= Scroll }
@@ -50,9 +52,15 @@ type node struct {
 	icon    int32
 	content microui.Vec2
 	scroll  microui.Vec2
+	pad     int32
+	hint    string
+	traits  uint32
+	accent  accent
 }
 
 type edges struct{ l, t, r, b int32 }
+
+type accent struct{ caret, selection microui.Color }
 
 type fill struct{ rest, hover, press, border microui.Color }
 
@@ -80,6 +88,10 @@ const (
 	propIcon                // microui.Icon
 	propContent             // w h
 	propScroll              // x y
+	propPad                 // padding
+	propHint                // text
+	propTraits              // trait bits
+	propAccent              // caret selection
 )
 
 // Bits of propState.
@@ -89,6 +101,16 @@ const (
 	StatePlatformLook
 	StateAlignCenter
 	StateAlignRight
+	StateFocused // text fields: has the keyboard
+)
+
+// propTraits packs a text field's configuration: four bits each of
+// microui.Keyboard, ReturnKey, Caps and Autofill, then these.
+const (
+	TraitNoCorrect = 1 << (16 + iota)
+	TraitPassword
+	TraitReadOnly
+	TraitSelectOnFocus
 )
 
 // kindProps is which properties each kind of view has.
@@ -96,11 +118,17 @@ var kindProps = [...]uint32{
 	Group:  propFrame,
 	Clip:   propFrame,
 	Scroll: propFrame | propContent | propScroll,
-	Button: propFrame | propText | propFont | propInk | propFill | propRadius | propState,
+	Button: propFrame | propText | propFont | propInk | propFill | propRadius | propState | propPad,
 	Box:    propFrame | propInk,
 	Text:   propFrame | propClip | propText | propFont | propInk,
 	Icon:   propFrame | propClip | propInk | propIcon,
+
+	Textbox:  fieldProps,
+	Textarea: fieldProps,
 }
+
+const fieldProps = propFrame | propText | propFont | propInk | propFill | propRadius | propState |
+	propPad | propHint | propTraits | propAccent
 
 // Differ accumulates a frame and diffs it against the previous one. The zero
 // value is ready to use.
@@ -182,10 +210,10 @@ func (d *Differ) Close() {
 	d.clipped = false
 }
 
-// Button adds a push button.
-func (d *Differ) Button(w *microui.Widget, font int32) {
+// Control adds a button or text field.
+func (d *Differ) Control(w *microui.Widget, font int32) {
 	n := node{
-		kind: Button, id: w.ID, text: w.Text, font: font, ink: w.Ink, radius: int32(w.Radius),
+		kind: Button, id: w.ID, text: w.Text, font: font, ink: w.Ink, radius: int32(w.Radius), pad: int32(w.Padding),
 		fill: fill{w.Fill, w.Hover, w.Press, w.Border},
 	}
 	set := func(on bool, bit uint32) {
@@ -198,6 +226,26 @@ func (d *Differ) Button(w *microui.Widget, font int32) {
 	set(w.Look == microui.LookPlatform, StatePlatformLook)
 	set(w.Align&microui.OptAlignCenter != 0, StateAlignCenter)
 	set(w.Align&microui.OptAlignRight != 0, StateAlignRight)
+	set(w.Focused, StateFocused)
+	if w.Kind == microui.WidgetTextbox || w.Kind == microui.WidgetTextarea {
+		n.kind = Textbox
+		if w.Kind == microui.WidgetTextarea {
+			n.kind = Textarea
+		}
+		f := &w.Field
+		n.hint = f.Hint
+		n.accent = accent{w.Accent, w.Select}
+		n.traits = uint32(f.Keyboard)&15 | uint32(f.Return)&15<<4 | uint32(f.Caps)&15<<8 | uint32(f.Autofill)&15<<12
+		trait := func(on bool, bit uint32) {
+			if on {
+				n.traits |= bit
+			}
+		}
+		trait(f.NoCorrect, TraitNoCorrect)
+		trait(f.Opt&microui.OptPassword != 0, TraitPassword)
+		trait(f.ReadOnly, TraitReadOnly)
+		trait(f.SelectOnFocus, TraitSelectOnFocus)
+	}
 	d.add(n, w.Rect)
 }
 
@@ -257,6 +305,24 @@ func (d *Differ) Lookup(slot int32) (microui.ID, bool) {
 func (d *Differ) NoteScroll(slot int32, x, y int) {
 	if _, ok := d.Lookup(slot); ok {
 		d.prev[d.slots[slot]].scroll = microui.Vec2{X: x, Y: y}
+	}
+}
+
+// NoteEdit records that the user edited a text field, as NoteScroll does.
+func (d *Differ) NoteEdit(slot int32, text string) {
+	if _, ok := d.Lookup(slot); ok {
+		d.prev[d.slots[slot]].text = text
+	}
+}
+
+// NoteFocus records that a text field gained or lost focus, likewise.
+func (d *Differ) NoteFocus(slot int32, focused bool) {
+	if _, ok := d.Lookup(slot); ok {
+		n := &d.prev[d.slots[slot]]
+		n.state &^= StateFocused
+		if focused {
+			n.state |= StateFocused
+		}
 	}
 }
 
@@ -496,6 +562,18 @@ func (d *Differ) update(old, n *node) {
 	if old.scroll != n.scroll {
 		m |= propScroll
 	}
+	if old.pad != n.pad {
+		m |= propPad
+	}
+	if old.hint != n.hint {
+		m |= propHint
+	}
+	if old.traits != n.traits {
+		m |= propTraits
+	}
+	if old.accent != n.accent {
+		m |= propAccent
+	}
 	if m != 0 {
 		d.props(n, m)
 	}
@@ -507,6 +585,14 @@ func (d *Differ) word(v uint32) { d.out = binary.LittleEndian.AppendUint32(d.out
 
 func (d *Differ) color(c microui.Color) {
 	d.word(uint32(c.A)<<24 | uint32(c.R)<<16 | uint32(c.G)<<8 | uint32(c.B))
+}
+
+func (d *Differ) str(s string) {
+	d.word(uint32(len(s)))
+	d.out = append(d.out, s...)
+	for len(d.out)%4 != 0 {
+		d.out = append(d.out, 0)
+	}
 }
 
 func (d *Differ) vec(v microui.Vec2) {
@@ -529,11 +615,7 @@ func (d *Differ) props(n *node, m uint32) {
 		d.word(uint32(n.clip.b))
 	}
 	if m&propText != 0 {
-		d.word(uint32(len(n.text)))
-		d.out = append(d.out, n.text...)
-		for len(d.out)%4 != 0 {
-			d.out = append(d.out, 0)
-		}
+		d.str(n.text)
 	}
 	if m&propFont != 0 {
 		d.word(uint32(n.font))
@@ -561,6 +643,19 @@ func (d *Differ) props(n *node, m uint32) {
 	}
 	if m&propScroll != 0 {
 		d.vec(n.scroll)
+	}
+	if m&propPad != 0 {
+		d.word(uint32(n.pad))
+	}
+	if m&propHint != 0 {
+		d.str(n.hint)
+	}
+	if m&propTraits != 0 {
+		d.word(n.traits)
+	}
+	if m&propAccent != 0 {
+		d.color(n.accent.caret)
+		d.color(n.accent.selection)
 	}
 }
 

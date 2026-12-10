@@ -72,3 +72,6 @@ func muiGoEvent(kind, slot C.int32_t, a, b, c, d, e, f C.float) {
 
 //export muiGoFrame
 func muiGoFrame() { handler.Frame() }
+
+// SetClipboard is yet to come.
+func (iosHost) SetClipboard(string) {}

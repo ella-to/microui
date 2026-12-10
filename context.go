@@ -140,9 +140,10 @@ type Context struct {
 	// native widgets: this frame's, and the state of the open containers
 	widgets      []Widget
 	widgetScopes []widgetScope
-	widgetView   Rect // what is really visible of the innermost container
-	widgetShift  Vec2 // scroll offset applied to mousePos
-	actions      []ID // activated widgets, consumed by their controls
+	widgetView   Rect         // what is really visible of the innermost container
+	widgetShift  Vec2         // scroll offset applied to mousePos
+	actions      []ID         // activated widgets, consumed by their controls
+	edits        []widgetEdit // text fields' new values
 
 	textLines []textLine // scratch for wrapText
 
@@ -214,6 +215,11 @@ func (c *Context) End() {
 		c.focus = 0
 	}
 	c.updatedFocus = false
+	for i := range c.widgets {
+		// only now is it known where this frame's SetFocus calls left it
+		w := &c.widgets[i]
+		w.Focused = w.ID == c.focus && (w.Kind == WidgetTextbox || w.Kind == WidgetTextarea)
+	}
 
 	// bring hover root to front if mouse was pressed
 	if c.mousePressed != 0 && c.nextHoverRoot != nil &&
@@ -226,6 +232,8 @@ func (c *Context) End() {
 	c.keyPressed = 0
 	c.inputText = ""
 	c.actions = c.actions[:0]
+	clear(c.edits) // let go of the text
+	c.edits = c.edits[:0]
 	c.mousePressed = 0
 	c.scrollDelta = Vec2{}
 	c.lastMousePos = c.mousePos

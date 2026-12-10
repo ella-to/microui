@@ -17,6 +17,8 @@ type Host interface {
 	TextWidth(font int32, s string) float64
 	// Apply executes a scene.Differ batch. ops is only valid during the call.
 	Apply(ops []byte)
+	// SetClipboard puts text on the system clipboard.
+	SetClipboard(text string)
 	// RequestFrame asks for a Handler.Frame call at the next display refresh.
 	// Repeated requests before it coalesce. Safe from any goroutine.
 	RequestFrame()
@@ -62,6 +64,10 @@ const (
 	// Scrollbar: scrollbars take A from the containers they appear in. Only
 	// sent by platforms whose scrollbars do not float over content.
 	Scrollbar
+	// Edit: the text field in Slot now holds Text.
+	Edit
+	// Focus: the text field in Slot gained (A is 1) or lost (0) focus.
+	Focus
 )
 
 // Event is something that happened on the platform, in layout units.
@@ -69,4 +75,5 @@ type Event struct {
 	Kind             Kind
 	Slot             int32
 	A, B, C, D, E, F float32
+	Text             string
 }

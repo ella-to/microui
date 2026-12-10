@@ -417,6 +417,13 @@ func (c *Context) TextboxRaw(buf *string, id ID, r Rect, opt Option) Result {
 
 // textField edits buf with whatever kind of field suits it.
 func (c *Context) textField(buf *string, id ID, r Rect, f *TextField) Result {
+	kind := WidgetTextbox
+	if f.Multiline {
+		kind = WidgetTextarea
+	}
+	if c.Widgets.Has(kind) {
+		return c.widgetField(kind, buf, id, r, f)
+	}
 	if f.Multiline {
 		return c.drawTextarea(buf, id, r, f)
 	}

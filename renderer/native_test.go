@@ -13,13 +13,14 @@ import (
 // fakeHost is a platform whose characters are 8 units wide and lines 16 tall.
 // Tests drive it by calling the handler.
 type fakeHost struct {
-	h        host.Handler
-	requests int // RequestFrame calls not yet served
-	applied  int // batches
-	measured []string
-	fonts    []host.Font
-	stopped  bool
-	script   func()
+	h         host.Handler
+	requests  int // RequestFrame calls not yet served
+	applied   int // batches
+	measured  []string
+	fonts     []host.Font
+	stopped   bool
+	clipboard string
+	script    func()
 }
 
 func (f *fakeHost) DefineFont(id int32, font host.Font) float64 {
@@ -31,6 +32,8 @@ func (f *fakeHost) TextWidth(_ int32, s string) float64 {
 	f.measured = append(f.measured, s)
 	return float64(8 * len([]rune(s)))
 }
+
+func (f *fakeHost) SetClipboard(s string) { f.clipboard = s }
 
 func (f *fakeHost) Apply([]byte)  { f.applied++ }
 func (f *fakeHost) RequestFrame() { f.requests++ }
@@ -387,4 +390,59 @@ func BenchmarkNativeFrame(b *testing.B) {
 	for b.Loop() {
 		frame()
 	}
+}
+
+func TestNativeTextField(t *testing.T) {
+	x := &struct{ text, shout string }{}
+	frames := 0
+	var ids [2]microui.ID
+	ui := func(c *microui.Context) {
+		frames++
+		if c.BeginScreen("s").Active() {
+			c.Textbox(&x.text)
+			ids[0] = c.LastID()
+			if c.Textbox(&x.shout).Changed() {
+				x.shout = strings.ToUpper(x.shout) // the program has the last word
+			}
+			ids[1] = c.LastID()
+			c.EndScreen()
+		}
+	}
+	runNative(t, ui, func(f *fakeHost, n *Native) {
+		edit := func(i int, s string) {
+			f.h.Event(host.Event{Kind: host.Edit, Slot: slotOf(t, n, ids[i]), Text: s})
+		}
+		focus := func(i int, on float32) {
+			f.h.Event(host.Event{Kind: host.Focus, Slot: slotOf(t, n, ids[i]), A: on})
+			f.settle(t)
+		}
+		f.applied = 0
+		focus(0, 1)
+		edit(0, "a")
+		edit(0, "ab")
+		if x.text != "ab" {
+			t.Fatalf("value %q right after the edit, want ab", x.text)
+		}
+		f.settle(t)
+		focus(0, 0)
+		if f.applied != 0 {
+			t.Fatalf("the user's own typing was sent back in %d batches", f.applied)
+		}
+		edit(1, "loud")
+		if x.shout != "LOUD" || f.applied == 0 {
+			t.Fatalf("value %q in %d batches; the program's change was not sent", x.shout, f.applied)
+		}
+		f.settle(t)
+		n.ctx.Copy("copied")
+		if f.clipboard != "copied" {
+			t.Fatalf("clipboard holds %q", f.clipboard)
+		}
+		// Editing every frame measures nothing: the platform lays out fields.
+		f.measured = nil
+		edit(0, "abc")
+		f.settle(t)
+		if len(f.measured) != 0 {
+			t.Fatalf("editing measured %q", f.measured)
+		}
+	})
 }

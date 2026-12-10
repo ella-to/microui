@@ -60,6 +60,12 @@ func (m *model) apply(b []byte) {
 		c := u32()
 		return microui.Color{A: uint8(c >> 24), R: uint8(c >> 16), G: uint8(c >> 8), B: uint8(c)}
 	}
+	str := func() string {
+		n := i()
+		s := string(b[:n])
+		b = b[(n+3)&^3:]
+		return s
+	}
 	clear(m.ops)
 	for len(b) > 0 {
 		w := u32()
@@ -112,9 +118,7 @@ func (m *model) apply(b []byte) {
 				v.clip = edges{int32(i()), int32(i()), int32(i()), int32(i())}
 			}
 			if mask&propText != 0 {
-				n := i()
-				v.text = string(b[:n])
-				b = b[(n+3)&^3:]
+				v.text = str()
 			}
 			if mask&propFont != 0 {
 				v.font = int32(i())
@@ -139,6 +143,18 @@ func (m *model) apply(b []byte) {
 			}
 			if mask&propScroll != 0 {
 				v.scroll = microui.Vec2{X: i(), Y: i()}
+			}
+			if mask&propPad != 0 {
+				v.pad = int32(i())
+			}
+			if mask&propHint != 0 {
+				v.hint = str()
+			}
+			if mask&propTraits != 0 {
+				v.traits = u32()
+			}
+			if mask&propAccent != 0 {
+				v.accent = accent{col(), col()}
 			}
 		case opBackground:
 			m.bg = u32()
@@ -209,7 +225,7 @@ func TestRandomFrames(t *testing.T) {
 				if rng.IntN(5) == 0 {
 					d.SetClip(microui.Rect{X: rng.IntN(60), Y: rng.IntN(60), W: rng.IntN(60), H: rng.IntN(60)})
 				}
-				switch k := rng.IntN(7); {
+				switch k := rng.IntN(8); {
 				case k < 3 && depth < 4:
 					w.Kind = microui.WidgetKind(k) // group, clip, scroll
 					w.Content = microui.Vec2{X: rng.IntN(3), Y: rng.IntN(3)}
@@ -220,7 +236,16 @@ func TestRandomFrames(t *testing.T) {
 				case k == 3:
 					w.Loading = rng.IntN(2) == 0
 					w.Kind = microui.WidgetButton
-					d.Button(&w, int32(rng.IntN(2)))
+					d.Control(&w, int32(rng.IntN(2)))
+				case k == 7:
+					w.Kind = microui.WidgetTextbox + microui.WidgetKind(rng.IntN(2))
+					w.Focused = rng.IntN(2) == 0
+					w.Field.Hint = []string{"", "hint", "é"}[rng.IntN(3)]
+					w.Field.Keyboard = microui.Keyboard(rng.IntN(3))
+					w.Field.ReadOnly = rng.IntN(2) == 0
+					w.Accent.R = uint8(rng.IntN(2))
+					w.Padding = rng.IntN(2)
+					d.Control(&w, int32(rng.IntN(2)))
 				case k == 4:
 					d.Box(r, microui.Color{A: uint8(rng.IntN(3))})
 				case k == 5:
@@ -298,7 +323,7 @@ func TestReorderMovesFewViews(t *testing.T) {
 	frame := func(ids ...int) {
 		d.Begin(white)
 		for _, id := range ids {
-			d.Button(&microui.Widget{Kind: microui.WidgetButton, ID: microui.ID(id), Rect: row(id)}, 1)
+			d.Control(&microui.Widget{Kind: microui.WidgetButton, ID: microui.ID(id), Rect: row(id)}, 1)
 		}
 		commit(t, &d, m)
 	}
@@ -328,7 +353,7 @@ func TestEvents(t *testing.T) {
 		d.Begin(white)
 		d.Open(&microui.Widget{Kind: microui.WidgetScroll, ID: 7, Scroll: microui.Vec2{Y: scroll}})
 		if button {
-			d.Button(&microui.Widget{ID: 9}, 1)
+			d.Control(&microui.Widget{ID: 9}, 1)
 		}
 		d.Close()
 		commit(t, &d, m)
@@ -342,7 +367,7 @@ func TestEvents(t *testing.T) {
 	d.NoteScroll(list, 0, 50)
 	d.Begin(white)
 	d.Open(&microui.Widget{Kind: microui.WidgetScroll, ID: 7, Scroll: microui.Vec2{Y: 50}})
-	d.Button(&microui.Widget{ID: 9}, 1)
+	d.Control(&microui.Widget{ID: 9}, 1)
 	d.Close()
 	if ops := d.Commit(); ops != nil {
 		t.Fatal("a user's scroll was sent back")
@@ -360,6 +385,31 @@ func TestEvents(t *testing.T) {
 		if _, ok := d.Lookup(slot); ok {
 			t.Fatalf("found slot %d", slot)
 		}
+	}
+}
+
+func TestEditsAreNotEchoed(t *testing.T) {
+	var d Differ
+	m := newModel(t)
+	frame := func(text string, focused bool) {
+		d.Begin(white)
+		d.Control(&microui.Widget{Kind: microui.WidgetTextbox, ID: 3, Text: text, Focused: focused}, 1)
+		m.apply(d.Commit())
+	}
+	frame("", false)
+	const field = int32(1)
+	d.NoteFocus(field, true)
+	d.NoteEdit(field, "a")
+	if frame("a", true); len(m.ops) != 0 {
+		t.Fatalf("what the user did was sent back: %v", m.ops)
+	}
+	// The program refuses an edit, then empties the field and takes focus.
+	d.NoteEdit(field, "ab")
+	if frame("a", true); m.ops[opProps] != 1 || m.views[uint32(field)].text != "a" {
+		t.Fatalf("a refused edit was not undone: %v", m.ops)
+	}
+	if frame("", false); m.ops[opProps] != 1 || m.views[uint32(field)].state != 0 {
+		t.Fatalf("clearing and leaving took %v", m.ops)
 	}
 }
 
@@ -389,7 +439,7 @@ func benchFrame(d *Differ, labels []string, first int) {
 	d.Open(&microui.Widget{Kind: microui.WidgetScroll, ID: 1, Rect: microui.Rect{W: 400, H: 800}})
 	for i := first; i < first+100; i++ {
 		d.Text(labels[i], 1, row(i), white)
-		d.Button(&microui.Widget{Kind: microui.WidgetButton, ID: microui.ID(i + 2), Text: "Open", Rect: row(i)}, 1)
+		d.Control(&microui.Widget{Kind: microui.WidgetButton, ID: microui.ID(i + 2), Text: "Open", Rect: row(i)}, 1)
 	}
 	d.Close()
 }

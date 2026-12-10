@@ -24,6 +24,10 @@ const (
 	WidgetScroll
 	// WidgetButton is a push button.
 	WidgetButton
+	// WidgetTextbox is a single-line text field.
+	WidgetTextbox
+	// WidgetTextarea is a multi-line text field.
+	WidgetTextarea
 )
 
 // WidgetSet is a set of widget kinds.
@@ -61,20 +65,26 @@ type Widget struct {
 	ID   ID   // the control's identity: report its events under this ID
 	Rect Rect // in the same space as every other command
 
-	// WidgetButton
+	// Buttons and text fields
 	Text     string
 	Font     Font
 	Look     Look
 	Align    Option // OptAlignCenter, OptAlignRight, or 0 for left
 	Loading  bool   // show a spinner and ignore presses
-	Disabled bool   // ignore presses and look unavailable
+	Disabled bool   // ignore the user and look unavailable
 	Ink      Color  // text
-	Fill     Color  // background at rest, hovered and pressed
+	Fill     Color  // background at rest, hovered and pressed (or focused)
 	Hover    Color
 	Press    Color
 	Border   Color
 	Radius   int
 	Padding  int
+
+	// Text fields
+	Field   TextField
+	Focused bool  // whether the field should have the keyboard
+	Accent  Color // caret
+	Select  Color // selection highlight
 
 	// WidgetScroll, complete once CommandWidgetEnd is reached
 	Content Vec2 // scrollable extent
@@ -100,6 +110,28 @@ func (c *Context) WidgetOf(cmd Command) *Widget {
 // InputAction reports that the native widget id was activated (a button was
 // pressed). The control with that ID is Submitted in the next frame.
 func (c *Context) InputAction(id ID) { c.actions = append(c.actions, id) }
+
+// InputEdit reports that the user edited the native text field id, which now
+// holds text. The field's value follows, and its control is Changed, in the
+// next frame.
+func (c *Context) InputEdit(id ID, text string) {
+	c.edits = append(c.edits, widgetEdit{id, text})
+}
+
+// InputFocus reports that the native text field id gained or lost focus.
+func (c *Context) InputFocus(id ID, focused bool) {
+	if focused {
+		c.focus = id
+	} else if c.focus == id {
+		c.focus = 0
+	}
+}
+
+// widgetEdit is a native text field's new value.
+type widgetEdit struct {
+	id   ID
+	text string
+}
 
 // InputWidgetScroll reports that the native scroll container id moved to
 // offset (x, y). Containers that no longer exist are ignored.
@@ -192,6 +224,66 @@ func (c *Context) widgetButton(id ID, label string, icon Icon, r Rect, opt Optio
 	if icon != 0 {
 		c.DrawIcon(icon, r, st.Colors[ColorText]) // over the button, letting touches through
 	}
+	return res
+}
+
+// widgetField emits a native text field occupying r.
+//
+// The platform owns the text while it is being edited, along with the caret,
+// the selection and everything else about editing. It reports each edit,
+// which becomes *buf; when *buf ends up being something else (the program set
+// it, or the edit broke a limit), the renderer sees that they differ and
+// corrects the platform's.
+func (c *Context) widgetField(kind WidgetKind, buf *string, id ID, r Rect, f *TextField) Result {
+	var res Result
+	inert := f.Opt.has(OptNoInteract)
+	for _, e := range c.edits {
+		if e.id != id || inert || f.ReadOnly {
+			continue
+		}
+		if text := f.fit(e.text, 0); text != *buf {
+			*buf = text
+			res |= ResChange
+		}
+	}
+	if c.takeAction(id) && !inert {
+		res |= ResSubmit
+		if !f.Multiline {
+			c.SetFocus(0) // unless the program moves it on; see End
+		}
+	}
+	if c.focus == id {
+		if inert {
+			c.SetFocus(0)
+		}
+		c.updatedFocus = true
+	} else if checkClipRect(r, c.GetClipRect()) == clipAll {
+		return res // but a focused field stays, to go on being typed in
+	}
+	st := c.Style
+	w := Widget{
+		Kind:     kind,
+		ID:       id,
+		Rect:     r,
+		Text:     *buf,
+		Font:     st.Font,
+		Look:     st.Look,
+		Align:    f.Opt & (OptAlignCenter | OptAlignRight),
+		Disabled: inert,
+		Ink:      st.Colors[ColorText],
+		Radius:   st.Radius,
+		Padding:  st.Padding,
+		Field:    *f,
+		Accent:   st.Colors[ColorButtonHover],
+		Select:   st.Colors[ColorSelection],
+	}
+	if !f.Opt.has(OptNoFrame) {
+		w.Fill = st.Colors[ColorBase]
+		w.Hover = st.Colors[ColorBaseHover]
+		w.Press = st.Colors[ColorBaseFocus]
+		w.Border = st.Colors[ColorBorder]
+	}
+	c.pushWidget(CommandWidget, w)
 	return res
 }
 
