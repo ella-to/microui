@@ -269,6 +269,10 @@ func (t *Terminal) Redraw() { t.fullRedraw = true }
 // immediately instead of waiting for its next tick.
 func (t *Terminal) Wake() <-chan struct{} { return t.wake }
 
+// Invalidate implements Invalidator: it redraws without waiting for Run's next
+// tick. Safe from any goroutine.
+func (t *Terminal) Invalidate() { t.signalWake() }
+
 // Err implements Errer: it reports an input or output failure that ended the
 // session, or nil after a normal quit.
 func (t *Terminal) Err() error {

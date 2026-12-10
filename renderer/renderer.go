@@ -94,6 +94,25 @@ type Driver interface {
 	Close() error
 }
 
+// NativeRenderer is an optional Renderer extension for backends that realize
+// some controls as real platform widgets instead of drawing them. See
+// microui.Widget.
+type NativeRenderer interface {
+	Renderer
+
+	// Widgets reports which controls to hand over as widgets. Connect installs
+	// it as the context's Widgets.
+	Widgets() microui.WidgetSet
+
+	// DrawWidget places a widget, e.g. a button.
+	DrawWidget(w *microui.Widget)
+
+	// BeginWidget opens a container widget; what is drawn until the matching
+	// EndWidget belongs to it. Containers nest.
+	BeginWidget(w *microui.Widget)
+	EndWidget(w *microui.Widget)
+}
+
 // SafeAreaer is an optional Driver extension reporting how much of the
 // surface system chrome covers (see microui.Context.SafeArea).
 type SafeAreaer interface {
@@ -107,6 +126,20 @@ type Waker interface {
 	Wake() <-chan struct{}
 }
 
+// Invalidator is an optional Driver extension for requesting a frame from
+// another goroutine. Both NewTerminal's and NewNative's drivers have it.
+type Invalidator interface {
+	Invalidate()
+}
+
+// Invalidate asks d for a frame soon. Call it, from any goroutine, after
+// changing something the UI shows: native drivers do not redraw otherwise.
+func Invalidate(d Driver) {
+	if i, ok := d.(Invalidator); ok {
+		i.Invalidate()
+	}
+}
+
 // Errer is an optional Driver extension reporting why Poll asked to quit.
 // When Poll returns true, Run returns Err() (nil means a normal quit).
 type Errer interface {
@@ -118,6 +151,9 @@ type Errer interface {
 func Connect(ctx *microui.Context, r Renderer) {
 	ctx.TextWidth = r.TextWidth
 	ctx.TextHeight = r.TextHeight
+	if n, ok := r.(NativeRenderer); ok {
+		ctx.Widgets = n.Widgets()
+	}
 }
 
 // Draw clears the surface to bg and dispatches one finished frame's draw
@@ -128,6 +164,7 @@ func Draw(r Renderer, ctx *microui.Context, bg microui.Color) {
 		t.draw(ctx, bg) // the same thing without the interface calls
 		return
 	}
+	native, _ := r.(NativeRenderer)
 	r.Clear(bg)
 	for cmd := range ctx.Commands() {
 		switch cmd.Type {
@@ -142,6 +179,12 @@ func Draw(r Renderer, ctx *microui.Context, bg microui.Color) {
 			r.DrawText(cmd.Font, cmd.Str, cmd.Pos, cmd.Color)
 		case microui.CommandIcon:
 			r.DrawIcon(cmd.Icon, cmd.Rect, cmd.Color)
+		case microui.CommandWidget:
+			native.DrawWidget(ctx.WidgetOf(cmd))
+		case microui.CommandWidgetBegin:
+			native.BeginWidget(ctx.WidgetOf(cmd))
+		case microui.CommandWidgetEnd:
+			native.EndWidget(ctx.WidgetOf(cmd))
 		}
 	}
 }
@@ -159,9 +202,10 @@ const DefaultFPS = 30
 
 // runConfig collects the RunOptions.
 type runConfig struct {
-	fps   int
-	ctx   context.Context
-	setup func(*microui.Context)
+	fps    int
+	steady bool // fps was asked for explicitly
+	ctx    context.Context
+	setup  func(*microui.Context)
 }
 
 // RunOption configures Run.
@@ -170,8 +214,12 @@ type RunOption func(*runConfig)
 // WithFPS sets the steady redraw rate (frames per second) Run uses to keep
 // animations moving. Drivers implementing Waker also redraw as soon as input
 // arrives, so a low rate does not make the UI feel sluggish.
+//
+// Native drivers have no steady rate by default: they redraw at the display's
+// refresh rate while something changes and not at all while nothing does. Set
+// one there only for a UI that polls for changes; Native.Invalidate is cheaper.
 func WithFPS(fps int) RunOption {
-	return func(c *runConfig) { c.fps = max(fps, 1) }
+	return func(c *runConfig) { c.fps, c.steady = max(fps, 1), true }
 }
 
 // WithContext makes Run return when ctx is done. This is how a UI quits
@@ -232,6 +280,9 @@ func Run(d Driver, ui func(ctx *microui.Context), opts ...RunOption) error {
 		Paint(d, mu, d.Background())
 		return false
 	}
+	if l, ok := d.(looper); ok {
+		return l.loop(&cfg, mu, frame)
+	}
 
 	var wake <-chan struct{}
 	if w, ok := d.(Waker); ok {
@@ -255,4 +306,10 @@ func Run(d Driver, ui func(ctx *microui.Context), opts ...RunOption) error {
 		}
 	}
 	return nil
+}
+
+// looper is a Driver whose platform owns the main loop and decides when
+// frames happen.
+type looper interface {
+	loop(cfg *runConfig, ctx *microui.Context, frame func() (quit bool)) error
 }
