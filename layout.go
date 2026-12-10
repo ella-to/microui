@@ -76,25 +76,76 @@ func (c *Context) layoutRowSingle(width, height int) {
 // widths; items is the number of items in the row.
 func (c *Context) layoutRow(items int, widths []int, height int) {
 	l := c.getLayout()
+	l.items = items
 	if widths != nil {
 		if items > maxWidths {
 			panic("microui: too many layout widths (max 16 per row)")
 		}
 		copy(l.widths[:items], widths[:items])
 	}
-	l.items = items
 	l.position = Vec2{X: l.indent, Y: l.nextRow}
 	l.size.Y = height
 	l.itemIndex = 0
 }
 
+// frBase marks LayoutRow widths made by Fr, far below any real right-edge offset.
+const frBase = -1 << 24
+
+// Fr returns a LayoutRow width that takes n shares of the width left over by
+// the row's other columns, so columns can be proportional on any screen size:
+//
+//	ctx.LayoutRow([]int{microui.Fr(1), microui.Fr(1)}, 0)     // two halves
+//	ctx.LayoutRow([]int{80, microui.Fr(2), microui.Fr(1)}, 0) // fixed, 2/3, 1/3
+//
+// Fr columns always fill the row exactly, with no rounding gap. Combine them
+// with positive or default (0) widths; a right-edge (negative) width in the
+// same row counts as zero.
+func Fr(n int) int { return frBase - max(n, 1) }
+
+// resolveFr replaces l's Fr widths with the units they come to.
+func (c *Context) resolveFr(l *layout) {
+	shares, used := 0, 0
+	for _, w := range l.widths[:l.items] {
+		switch {
+		case w < frBase:
+			shares += frBase - w
+		case w == 0:
+			used += c.Style.Size.X + c.Style.Padding*2
+		case w > 0:
+			used += w
+		}
+	}
+	if shares == 0 {
+		return
+	}
+	free := max(l.body.W-l.indent-used-c.Style.Spacing*(l.items-1), 0)
+	seen, start := 0, 0
+	for i, w := range l.widths[:l.items] {
+		if w >= frBase {
+			continue
+		}
+		// Rounding the running edge, not each width, loses nothing to rounding.
+		seen += frBase - w
+		end := free * seen / shares
+		l.widths[i] = max(end-start, 1) // 0 would mean the default width
+		start = end
+	}
+}
+
 // LayoutRow begins a row of len(widths) items with the given per-item widths
 // and row height. A width of 0 means "use the default control width"; a
-// negative width means "extend to that many pixels from the right edge". A
+// negative width means "extend to that many pixels from the right edge". Use Fr
+// for proportional widths. A
 // height of 0 means "use the default control height". Passing an empty slice
 // produces a single-column row sized by LayoutWidth.
 func (c *Context) LayoutRow(widths []int, height int) {
 	c.layoutRow(len(widths), widths, height)
+	for _, w := range widths {
+		if w < frBase {
+			c.resolveFr(c.getLayout())
+			return
+		}
+	}
 }
 
 // LayoutWidth sets the width used for items in rows with no explicit widths.
