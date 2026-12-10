@@ -4,13 +4,15 @@
 // commands (filled rectangles, text, icons, clip regions). This package turns
 // that command list into calls on a small Renderer interface, so the same UI
 // code runs unchanged on any backend — a terminal, a GPU canvas, a web canvas,
-// and so on. Swapping the engine is swapping the Driver.
+// and so on. Swapping the engine is swapping the Driver. New picks the one for
+// the platform the program was built for: the terminal on a desktop, native
+// widgets on iOS, Android and the web.
 //
 // The flow is:
 //
-//	term, err := renderer.NewTerminal() // pick a backend (the engine)
+//	d, err := renderer.New() // or pick a backend: NewTerminal, NewNative
 //	if err != nil { ... }
-//	err = renderer.Run(term, func(ctx *microui.Context) {
+//	err = renderer.Run(d, func(ctx *microui.Context) {
 //	    // build the UI; it only ever sees *microui.Context
 //	    if ctx.BeginWindow("Hi", microui.Rect{X: 1, Y: 1, W: 30, H: 8}).Active() {
 //	        ctx.Button("OK")
@@ -22,6 +24,13 @@
 // builder between Begin and End, then hands the finished command list to Paint,
 // which dispatches every command to the Renderer. Because the UI builder takes
 // only a *microui.Context, the exact same function works with any Driver.
+//
+// # Files
+//
+// renderer.go holds what all backends share. terminal*.go is the terminal
+// backend. native*.go is the native backend: native.go is common to its
+// platforms and native_<platform>.go picks the host from internal/ that talks
+// to UIKit, Android or the DOM.
 package renderer
 
 import (

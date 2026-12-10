@@ -1,0 +1,449 @@
+package renderer
+
+import (
+	"math"
+	"time"
+
+	"ella.to/microui"
+	"ella.to/microui/renderer/internal/host"
+	"ella.to/microui/renderer/internal/scene"
+)
+
+// Font selects a typeface on native renderers. Use it as Style.Font; nil means
+// DefaultFont. The terminal ignores fonts.
+//
+//	ctx.Style.Font = renderer.Font{Size: 28, Weight: 700}
+//	ctx.Label("A heading")
+//	ctx.Style.Font = nil
+type Font struct {
+	Family string  // "" is the platform's UI font
+	Size   float64 // 0 is DefaultFont.Size
+	Weight int     // 100 (thin) to 900 (black); 0 is 400 (regular)
+	Italic bool
+}
+
+// DefaultFont is the font native renderers use when Style.Font is nil.
+var DefaultFont = Font{Size: 16, Weight: 400}
+
+// Native is a Driver that shows the UI with real platform views: UIKit on iOS,
+// android.view on Android and the DOM on the web. Create one with NewNative
+// and drive it with Run. The unit is the platform's logical pixel (a point,
+// a dp, a CSS pixel).
+//
+// Buttons are native buttons and containers native scroll views, so presses,
+// momentum and accessibility behave as they do in any other app. Everything
+// else a UI draws becomes plain native views.
+//
+// Frames run on the UI thread, at the display's refresh rate, only while
+// something is changing: after input, during an animation (a frame that
+// differs from the last is followed by another), after RequestFrame and after
+// Invalidate. Each sends the platform just what changed since the one before.
+// An idle UI does not run at all.
+type Native struct {
+	// BG is the background color. A UI may change it at any time.
+	BG microui.Color
+
+	host  host.Host
+	scene scene.Differ
+	w, h  int
+	safe  microui.Insets
+	bar   int // room scrollbars take
+
+	// input waiting for a frame
+	queue   []nativeEvent
+	scrolls []nativeEvent
+
+	// loop state
+	ctx     *microui.Context
+	frame   func() (quit bool)
+	inFrame bool
+	changed bool // the current tick changed the screen
+	quit    bool
+
+	fonts    map[Font]fontInfo
+	lastFont Font
+	lastInfo fontInfo // of lastFont; zero until the first lookup
+	widths   [2]map[textKey]int
+}
+
+// fontInfo is a font as the host knows it.
+type fontInfo struct {
+	id     int32
+	height int
+}
+
+type textKey struct {
+	font int32
+	str  string
+}
+
+// maxWidths bounds each generation of the text measurement cache.
+const maxWidths = 4096
+
+// newNative returns a Native on h.
+func newNative(h host.Host) *Native {
+	return &Native{
+		BG:     NativeBackground,
+		host:   h,
+		fonts:  map[Font]fontInfo{},
+		widths: [2]map[textKey]int{{}, {}},
+	}
+}
+
+// Invalidate requests a frame. Call it, from any goroutine, after changing
+// something the UI shows; nothing else tells an idle UI to redraw.
+func (n *Native) Invalidate() { n.host.RequestFrame() }
+
+// ---- Renderer ---------------------------------------------------------------
+
+// font resolves a style's font, defining it on first use.
+func (n *Native) font(f microui.Font) fontInfo {
+	var want Font
+	switch f := f.(type) {
+	case nil:
+		want = DefaultFont
+	case Font:
+		want = f
+	case *Font:
+		want = *f
+	default:
+		want = DefaultFont
+	}
+	if want == n.lastFont && n.lastInfo.id != 0 {
+		return n.lastInfo
+	}
+	info, ok := n.fonts[want]
+	if !ok {
+		def := want
+		if def.Size <= 0 {
+			def.Size = 16
+			if DefaultFont.Size > 0 {
+				def.Size = DefaultFont.Size
+			}
+		}
+		if def.Weight <= 0 {
+			def.Weight = 400
+		}
+		info.id = int32(len(n.fonts) + 1)
+		info.height = int(math.Ceil(n.host.DefineFont(info.id, host.Font(def))))
+		n.fonts[want] = info
+	}
+	n.lastFont, n.lastInfo = want, info
+	return info
+}
+
+// TextWidth measures str as the platform will render it. Results are cached,
+// so only text that has not been seen lately crosses into native code.
+func (n *Native) TextWidth(font microui.Font, str string) int {
+	if str == "" {
+		return 0
+	}
+	return n.textWidth(n.font(font).id, str)
+}
+
+func (n *Native) textWidth(font int32, str string) int {
+	k := textKey{font, str}
+	if w, ok := n.widths[0][k]; ok {
+		return w
+	}
+	w, ok := n.widths[1][k]
+	if !ok {
+		w = int(math.Ceil(n.host.TextWidth(font, str)))
+	}
+	if len(n.widths[0]) >= maxWidths {
+		// Two generations: text still in use is copied back as it is asked
+		// for, so a full cache never makes a frame measure everything again.
+		n.widths[0], n.widths[1] = n.widths[1], n.widths[0]
+		clear(n.widths[0])
+	}
+	n.widths[0][k] = w
+	return w
+}
+
+// TextHeight returns the font's line height.
+func (n *Native) TextHeight(font microui.Font) int { return n.font(font).height }
+
+// Size reports the surface size in logical pixels.
+func (n *Native) Size() (w, h int) { return n.w, n.h }
+
+// SafeArea reports the insets covered by system chrome.
+func (n *Native) SafeArea() microui.Insets { return n.safe }
+
+// Clear begins a frame.
+func (n *Native) Clear(bg microui.Color) { n.scene.Begin(bg) }
+
+// SetClip clips following text and icons to rect. Widgets are clipped by
+// their containers instead.
+func (n *Native) SetClip(rect microui.Rect) { n.scene.SetClip(rect) }
+
+// FillRect adds a filled rectangle.
+func (n *Native) FillRect(rect microui.Rect, color microui.Color) { n.scene.Box(rect, color) }
+
+// DrawText adds a line of text.
+func (n *Native) DrawText(font microui.Font, str string, pos microui.Vec2, color microui.Color) {
+	f := n.font(font)
+	if str != "" {
+		n.scene.Text(str, f.id, microui.Rect{X: pos.X, Y: pos.Y, W: n.textWidth(f.id, str), H: f.height}, color)
+	}
+}
+
+// DrawIcon adds a built-in icon.
+func (n *Native) DrawIcon(id microui.Icon, rect microui.Rect, color microui.Color) {
+	n.scene.Icon(id, rect, color)
+}
+
+// Widgets implements NativeRenderer.
+func (n *Native) Widgets() microui.WidgetSet {
+	return microui.Widgets(microui.WidgetGroup, microui.WidgetClip, microui.WidgetScroll, microui.WidgetButton)
+}
+
+// DrawWidget implements NativeRenderer.
+func (n *Native) DrawWidget(w *microui.Widget) { n.scene.Button(w, n.font(w.Font).id) }
+
+// BeginWidget implements NativeRenderer.
+func (n *Native) BeginWidget(w *microui.Widget) { n.scene.Open(w) }
+
+// EndWidget implements NativeRenderer.
+func (n *Native) EndWidget(*microui.Widget) { n.scene.Close() }
+
+// Present sends the frame's changes, if any, to the platform.
+func (n *Native) Present() {
+	if ops := n.scene.Commit(); ops != nil {
+		n.changed = true
+		n.host.Apply(ops)
+	}
+}
+
+// ---- Driver -----------------------------------------------------------------
+
+// Style returns NativeStyle.
+func (n *Native) Style() microui.Style { return NativeStyle() }
+
+// Background returns BG.
+func (n *Native) Background() microui.Color { return n.BG }
+
+// Close does nothing: the platform tears the UI down.
+func (n *Native) Close() error { return nil }
+
+// nativeEvent is an input event bound to the control it concerns, or a frame
+// boundary (step) that must separate the events around it.
+type nativeEvent struct {
+	kind host.Kind // 0 is a step
+	id   microui.ID
+	x, y int
+}
+
+// Poll feeds pending input to ctx. microui sees input once per frame, so it
+// stops wherever one frame could not tell what came first (a press and its
+// release, say); the tick then runs another frame straight away.
+func (n *Native) Poll(ctx *microui.Context) bool {
+	if n.quit {
+		return true
+	}
+	ctx.InputScrollbar(n.bar)
+	for _, e := range n.scrolls {
+		ctx.InputWidgetScroll(e.id, e.x, e.y)
+	}
+	n.scrolls = n.scrolls[:0]
+	used := 0
+loop:
+	for _, e := range n.queue {
+		used++
+		switch e.kind {
+		case host.Move:
+			ctx.InputMouseMove(e.x, e.y)
+		case host.Down:
+			ctx.InputMouseDown(e.x, e.y, microui.MouseLeft)
+			break loop
+		case host.Up:
+			ctx.InputMouseUp(e.x, e.y, microui.MouseLeft)
+			break loop
+		case host.Action:
+			ctx.InputMouseMove(e.x, e.y) // where a popup it opens belongs
+			ctx.InputAction(e.id)
+			break loop
+		default:
+			break loop
+		}
+	}
+	n.queue = append(n.queue[:0], n.queue[used:]...)
+	return false
+}
+
+// nativeHandler keeps the host's callbacks out of Native's public API.
+type nativeHandler struct{ n *Native }
+
+func (h nativeHandler) Event(e host.Event) { h.n.event(e) }
+func (h nativeHandler) Frame()             { h.n.tick() }
+
+// event handles something that happened on the platform.
+func (n *Native) event(e host.Event) {
+	x, y := int(math.Floor(float64(e.A))), int(math.Floor(float64(e.B)))
+	touch := e.C != 0
+	ev := nativeEvent{kind: e.Kind, x: x, y: y}
+	var step nativeEvent
+	// A finger leaves nothing hovered behind.
+	away := nativeEvent{kind: host.Move, x: -1 << 20, y: -1 << 20}
+
+	switch e.Kind {
+	case host.Attach:
+		n.scene.Reset()
+		n.queue, n.scrolls = n.queue[:0], n.scrolls[:0]
+	case host.Viewport:
+		n.w, n.h = x, y
+		up := func(f float32) int { return int(math.Ceil(float64(f))) }
+		n.safe = microui.Insets{Top: up(e.C), Right: up(e.D), Bottom: up(e.E), Left: up(e.F)}
+	case host.Scrollbar:
+		n.bar = int(math.Ceil(float64(e.A)))
+	case host.Action:
+		id, ok := n.scene.Lookup(e.Slot)
+		if !ok {
+			return
+		}
+		ev.id = id
+		n.queue = append(n.queue, ev)
+		if touch {
+			n.queue = append(n.queue, step, away)
+		}
+		n.tick() // respond within this display refresh, not the next
+		return
+	case host.Scroll:
+		id, ok := n.scene.Lookup(e.Slot)
+		if !ok {
+			return
+		}
+		n.scene.NoteScroll(e.Slot, x, y)
+		ev.id = id
+		n.scrolls = append(n.scrolls, ev)
+	case host.Move:
+		if i := len(n.queue) - 1; i >= 0 && n.queue[i].kind == host.Move {
+			n.queue[i] = ev // only the latest position matters
+		} else {
+			n.queue = append(n.queue, ev)
+		}
+	case host.Down:
+		// A control must be hovered before it can be pressed, which takes two
+		// frames: one to find the window under the pointer, one the control.
+		hover := ev
+		hover.kind = host.Move
+		n.queue = append(n.queue, hover, step, step, ev)
+	case host.Up:
+		n.queue = append(n.queue, ev)
+		if touch {
+			n.queue = append(n.queue, step, away)
+		}
+	}
+	n.host.RequestFrame()
+}
+
+// loop implements looper.
+func (n *Native) loop(cfg *runConfig, ctx *microui.Context, frame func() bool) error {
+	n.ctx, n.frame = ctx, frame
+	done := make(chan struct{})
+	defer close(done)
+	if cfg.ctx.Done() != nil {
+		go func() {
+			select {
+			case <-cfg.ctx.Done():
+				n.host.Stop()
+			case <-done:
+			}
+		}()
+	}
+	if cfg.steady {
+		go func() {
+			t := time.NewTicker(time.Second / time.Duration(cfg.fps))
+			defer t.Stop()
+			for {
+				select {
+				case <-t.C:
+					n.host.RequestFrame()
+				case <-done:
+					return
+				}
+			}
+		}()
+	}
+	return n.host.Run(nativeHandler{n})
+}
+
+// maxCatchUp bounds how many frames one tick runs to drain queued input.
+const maxCatchUp = 16
+
+// tick runs the frames pending input calls for, and asks for another tick if
+// the UI has not settled.
+func (n *Native) tick() {
+	if n.frame == nil || n.quit || n.w <= 0 || n.h <= 0 {
+		return
+	}
+	if n.inFrame {
+		n.host.RequestFrame() // the platform called back while applying one
+		return
+	}
+	n.inFrame = true
+	defer func() { n.inFrame = false }()
+
+	n.changed = false
+	input := len(n.queue) > 0 || len(n.scrolls) > 0
+	for range maxCatchUp {
+		if n.frame() {
+			n.quit = true
+			n.host.Stop()
+			return
+		}
+		if len(n.queue) == 0 {
+			break
+		}
+	}
+	// Input may have changed state that was already drawn by then, and a
+	// change on screen may be one step of an animation: either way look again.
+	if input || n.changed || len(n.queue) > 0 || n.ctx.FrameRequested() {
+		n.host.RequestFrame()
+	}
+}
+
+// ---- style --------------------------------------------------------------------
+
+// NativeBackground is the color Native.BG starts at.
+var NativeBackground = microui.Hex(0x101218)
+
+// NativeStyle returns a style for touch screens: finger-sized controls and
+// dark colors that look the same on every platform.
+func NativeStyle() microui.Style {
+	st := microui.DefaultStyle()
+	st.Size = microui.Vec2{X: 96, Y: 24}
+	st.Padding = 12 // controls are 24 + 2*12 = 48 tall, a comfortable target
+	st.Spacing = 8
+	st.LineSpacing = 2
+	st.Indent = 20
+	st.TitleHeight = 48
+	st.ScrollbarSize = 12
+	st.ThumbSize = 24
+	st.MinWidth = 160
+	st.MinHeight = 120
+	st.Radius = 12
+	c := &st.Colors
+	c[microui.ColorText] = microui.Hex(0xf2f4f8)
+	c[microui.ColorBorder] = microui.Color{}
+	c[microui.ColorWindowBG] = microui.Hex(0x1b1e27)
+	c[microui.ColorTitleBG] = microui.Hex(0x14161d)
+	c[microui.ColorTitleText] = microui.Hex(0xf2f4f8)
+	c[microui.ColorPanelBG] = microui.Hex(0x181b23)
+	c[microui.ColorButton] = microui.Hex(0x2f6bff)
+	c[microui.ColorButtonHover] = microui.Hex(0x4a7fff)
+	c[microui.ColorButtonFocus] = microui.Hex(0x2454d1)
+	c[microui.ColorBase] = microui.Hex(0x232733)
+	c[microui.ColorBaseHover] = microui.Hex(0x2a2f3d)
+	c[microui.ColorBaseFocus] = microui.Hex(0x313747)
+	c[microui.ColorScrollBase] = microui.Hex(0x181b23)
+	c[microui.ColorScrollThumb] = microui.Hex(0x3a4052)
+	c[microui.ColorSelection] = microui.Hex(0x2a4a8f)
+	return st
+}
+
+var _ interface {
+	Driver
+	NativeRenderer
+	SafeAreaer
+	looper
+} = (*Native)(nil)
