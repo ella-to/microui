@@ -63,6 +63,8 @@ func (w *webHost) Apply(ops []byte) {
 	w.js.Call("apply", w.buf, len(ops))
 }
 
+func (w *webHost) SetClipboard(text string) { w.js.Call("setClipboard", text) }
+
 func (w *webHost) RequestFrame() {
 	w.mu.Lock()
 	ask := !w.pending && w.handler != nil
@@ -89,6 +91,7 @@ func (w *webHost) Run(h host.Handler) error {
 		h.Event(host.Event{
 			Kind: host.Kind(a[0].Int()), Slot: int32(a[1].Int()),
 			A: f(2), B: f(3), C: f(4), D: f(5), E: f(6), F: f(7),
+			Text: a[8].String(),
 		})
 		return nil
 	})
@@ -99,6 +102,3 @@ func (w *webHost) Run(h host.Handler) error {
 }
 
 func (w *webHost) Stop() { w.stopped.Do(func() { close(w.stop) }) }
-
-// SetClipboard is yet to come.
-func (w *webHost) SetClipboard(string) {}
