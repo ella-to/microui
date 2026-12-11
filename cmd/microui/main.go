@@ -1,9 +1,9 @@
 // Command microui builds and runs microui programs as apps:
 //
-//	microui run ios     ./examples/native
-//	microui run android ./examples/native
-//	microui run web     ./examples/native
-//	microui build android -o out ./examples/native
+//	microui run ios     ./examples/native/gallery
+//	microui run android ./examples/native/gallery
+//	microui run web     ./examples/native/gallery
+//	microui build android -o out ./examples/native/gallery
 //
 // The program is an ordinary main package that uses renderer.New. There is no
 // project to maintain: each platform's own command-line tools package it.

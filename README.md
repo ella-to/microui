@@ -187,13 +187,14 @@ for any engine (SDL, Ebitengine, raylib, OpenGL, a framebuffer...).
 terminal elsewhere, so one program runs on all of them:
 
 ```sh
-go run ella.to/microui/cmd/microui run ios     ./examples/native
-go run ella.to/microui/cmd/microui run android ./examples/native
-go run ella.to/microui/cmd/microui run web     ./examples/native
+go run ella.to/microui/cmd/microui run ios     ./examples/native/gallery
+go run ella.to/microui/cmd/microui run android ./examples/native/gallery
+go run ella.to/microui/cmd/microui run web     ./examples/native/gallery
 ```
 
-Text, buttons, text input and scrolling are native so far; [GUIDE
-§15](GUIDE.md#15-renderers-targeting-any-platform) has the details.
+Text input, scrolling, animation, gestures, screens, dialogs, images and more
+are native: see [the app toolkit](GUIDE.md#22-the-app-toolkit). [GUIDE
+§15](GUIDE.md#15-renderers-targeting-any-platform) explains how it works.
 
 ### The terminal renderer
 
@@ -232,7 +233,10 @@ go run ella.to/microui/examples/<name>
 | [`hokm`](examples/hokm) | a playable card game drawn on a full-screen canvas window |
 | [`svg`](examples/svg) | render a frame to an SVG file with a tiny custom Renderer |
 | [`wasm`](examples/wasm) | the same kind of UI in a browser, on `<canvas>` |
-| [`native`](examples/native) | one UI on iOS, Android, the web and the terminal |
+| [`native/basic`](examples/native/basic) | the smallest app for iOS, Android, the web and the terminal |
+| [`native/gallery`](examples/native/gallery) | everything apps are made of: animation, screens, dialogs, images, controls |
+| [`native/chat`](examples/native/chat) | a messenger that moves with the keyboard |
+| [`native/keyboard`](examples/native/keyboard) | measuring the keyboard and the visible area |
 
 When stdin/stdout is not a terminal, the terminal examples print a single
 frame as plain text instead.

@@ -31,6 +31,7 @@ your own renderer.
 19. [Gotchas and FAQ](#19-gotchas-and-faq)
 20. [Migrating from v0.1](#20-migrating-from-v01)
 21. [Example index](#21-example-index)
+22. [The app toolkit](#22-the-app-toolkit): animation, screens, dialogs, images, the keyboard...
 
 ---
 
@@ -1062,17 +1063,18 @@ func main() {
 `cmd/microui` packages and starts it, with no Xcode or Gradle project:
 
 ```sh
-go run ella.to/microui/cmd/microui run web     ./examples/native
-go run ella.to/microui/cmd/microui run ios     ./examples/native  # simulator; needs Xcode
-go run ella.to/microui/cmd/microui run android ./examples/native  # needs SDK, NDK and a JDK
+go run ella.to/microui/cmd/microui run web     ./examples/native/gallery
+go run ella.to/microui/cmd/microui run ios     ./examples/native/gallery  # simulator; needs Xcode
+go run ella.to/microui/cmd/microui run android ./examples/native/gallery  # needs SDK, NDK and a JDK
 ```
 
 **What is native.** Text, `Button` (with its loading state), [text
 fields](#text-input) and scrolling are the platform's own: `UIButton`,
 `EditText`, `<input>`, `UIScrollView` and so on. Press feedback, spinners,
 editing and momentum run without waiting for Go, and screen readers see
-ordinary controls. Other controls are drawn with native views and work by
-touch.
+ordinary controls. [The app toolkit](#22-the-app-toolkit) has much more:
+animation, screens, dialogs, images. Other controls are drawn with native
+views and work by touch.
 
 **Layout** is microui's on every platform, in logical pixels (points, dp, CSS
 pixels), with text measured by the platform. Use `BeginScreen` for the root and
@@ -1410,4 +1412,167 @@ go run ella.to/microui/examples/<name>
 | [`hokm`](examples/hokm) | a complete card game on a canvas window, with a separately tested engine |
 | [`svg`](examples/svg) | a 100-line non-interactive `Renderer` that snapshots a UI to SVG |
 | [`wasm`](examples/wasm) | a browser `Driver` on `<canvas>` using only `syscall/js` |
-| [`native`](examples/native) | one UI on iOS, Android, the web and the terminal: text, buttons, layout |
+| [`native/basic`](examples/native/basic) | the smallest app for iOS, Android, the web and the terminal |
+| [`native/gallery`](examples/native/gallery) | everything in [the app toolkit](#22-the-app-toolkit), on several screens |
+| [`native/chat`](examples/native/chat) | a messenger whose field and messages move with the keyboard |
+| [`native/keyboard`](examples/native/keyboard) | measuring the keyboard, the visible area and the screen's corners |
+
+---
+
+## 22. The app toolkit
+
+What phone and web apps are made of. Everything here works on iOS, Android and
+the web with [native widgets](#native-widgets-ios-android-and-the-web), and in
+simpler form in a terminal. `examples/native/gallery` shows it all.
+
+### Views
+
+A **view** is a box for other controls. It grows to fit them, and can have an
+appearance, be pressed, be swiped, and be animated:
+
+```go
+res := ctx.BeginView("card", microui.View{
+	Fill:      ctx.Style.Colors[microui.ColorBase],
+	Radius:    16,
+	Shadow:    12,
+	Pressable: true,                // res.Submitted()
+	LongPress: true,                // res.LongPressed()
+	Swipe:     microui.SwipeLeft,   // res.Swiped(microui.SwipeLeft)
+	Label:     "Unread message",    // for screen readers
+})
+ctx.Text("Hello")
+ctx.EndView()
+```
+
+A view being swiped follows the finger. If it is drawn no more as a result it
+stays gone; otherwise it springs back.
+
+### Animation
+
+Give a view a `Motion`. The platform runs it, so it stays smooth whatever Go
+is doing, and costs no frames:
+
+```go
+Motion: microui.Motion{
+	Enter:  microui.Fade | microui.Zoom,        // when it first appears
+	Exit:   microui.Fade | microui.EdgeRight,   // when it is drawn no more
+	Change: true,                               // when it moves, or its Fill, Fade, Scale, Turn... change
+	Curve:  microui.Spring,
+}
+```
+
+There is nothing to start or stop: draw the view where and how it should be
+now, and it gets there. Users who ask their device for less motion get less.
+To animate something drawn, on any renderer, use `ctx.Tween`.
+
+### Screens
+
+A `Router` is a stack of screens named by paths. It slides them in and out,
+goes back on a swipe from the left edge or Android's back button, and keeps a
+browser's address and history up to date:
+
+```go
+ctx.Route(&app.nav, func(path string) {
+	switch path {
+	case "/":
+		ctx.NavBar("Home", nil)
+		ctx.BeginBody("body", ctx.TabBarHeight()) // scrolls; leaves room for the tabs
+		if ctx.ListRow("Settings", "", microui.IconSettings, true).Submitted() {
+			app.nav.Push("/settings")
+		}
+		ctx.EndBody()
+		ctx.TabBar(&app.tab, microui.Tab{Label: "Home", Icon: microui.IconHome}, ...)
+	case "/settings":
+		ctx.NavBar("Settings", &app.nav) // with a back button
+		...
+	}
+})
+```
+
+### Dialogs, sheets, menus and toasts
+
+Each is open while a bool of yours is true, and sets it to false when the user
+dismisses it: by pressing outside, going back, or dragging a sheet down.
+
+```go
+if ctx.BeginDialog("delete", &app.deleting).Active() {
+	ctx.Text("Delete everything?")
+	...
+	ctx.EndDialog()
+}
+if ctx.BeginSheet("share", &app.sharing).Active() { ...; ctx.EndSheet() }
+if ctx.BeginMenu("more", &app.menu, ctx.LastRect).Active() {
+	if ctx.MenuItem("Rename", microui.IconEdit).Submitted() { ... }
+	ctx.EndMenu()
+}
+ctx.Toast("Saved")
+```
+
+They can be declared anywhere, are as tall as their content, and keep what is
+behind them from being used, or read by a screen reader.
+
+### Images and icons
+
+```go
+ctx.Image(microui.ImageURL("https://example.com/cat.jpg"), microui.Picture{Radius: 12, Label: "A cat"})
+ctx.Image(logo, microui.Picture{Fit: microui.FitContain}) // logo from microui.NewImage(pngBytes), made once
+ctx.Icon(microui.IconHeart)
+ctx.ButtonEx("Share", microui.IconShare, microui.OptAlignCenter)
+```
+
+Make icons of your own with `microui.NewIcon`.
+
+### More controls
+
+`Switch`, `Radio`, `Segments`, `Select`, `DatePicker`, `Progress`, `Spinner`,
+`Divider`, `ListRow` and `BeginCard`, beside the `Checkbox` and `Slider` of
+old. `LayoutGrid` fits as many columns as the screen has room for, and
+`LayoutCenter` centers.
+
+For long lists, range over `ctx.Rows(n, height)`: it skips rows out of sight,
+so a million cost no more than ten. `BeginRefresh` is a body that can be pulled
+down to refresh.
+
+### The keyboard, and what is visible
+
+As the on-screen keyboard comes and goes, the safe area changes, and with it
+every screen's layout, **in step with the keyboard**. Dragging a scrolled
+container down over the keyboard takes it along, under the finger. So a chat is
+a list and a field, with nothing said of the keyboard:
+
+```go
+ctx.LayoutRow([]int{-1}, -1-fieldHeight-ctx.Style.Spacing)
+ctx.BeginPanelEx("messages", microui.OptNoFrame|microui.OptStickBottom) // stays at its end
+...
+ctx.EndPanel()
+ctx.LayoutRow([]int{-1}, fieldHeight)
+ctx.TextField(&app.draft, ...)
+```
+
+(Following the finger needs Android 11; a browser's keyboard cannot be
+dragged.) See `examples/native/chat`. Where you want other than that:
+
+| | |
+|---|---|
+| `ctx.Keyboard()` | how tall it is right now |
+| `ctx.Visible()` | the surface but for what it covers |
+| `ctx.SafeArea()` | that, and clear of notches and system bars |
+| `ctx.Corners()` | the radius of the screen's own corners (iOS 26, Android 12) |
+| `ctx.ViewRect(name)` | where on the surface a view is |
+| `ctx.KeyboardOverlap(r)` | how much of the bottom of `r` it covers |
+| `ctx.KeyboardOver = true` | have it come up over the UI, and |
+| `ctx.BeginKeyboardAware(name)` | but for this view, which shrinks to stay clear |
+| `ctx.MeasureText(s, width)` | how large wrapped text is |
+
+`examples/native/keyboard` shows them.
+
+### Dark mode, text size and fonts
+
+`ctx.Dark()` reports what the user has chosen; `renderer.NativeTheme(dark)`
+returns colors to suit. Text follows the size the user has chosen by itself.
+`Native.RegisterFont` makes a font file available as `renderer.Font{Family: ...}`.
+
+### Accessibility
+
+Controls tell screen readers what they are, are called and are doing. Give
+images a `Label`, and views you build controls of a `Role` and `Label`.
