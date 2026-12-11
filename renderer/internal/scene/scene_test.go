@@ -191,6 +191,9 @@ func (m *model) apply(b []byte) {
 			if mask&propValue != 0 {
 				v.value = f32()
 			}
+			if mask&propTouch != 0 {
+				v.touch = touch{int32(i()), int32(i()), int32(i())}
+			}
 		case opBackground:
 			m.bg = u32()
 		default:
@@ -285,6 +288,8 @@ func TestRandomFrames(t *testing.T) {
 						w.View.Offset.X = rng.IntN(2)
 						w.View.Motion.Exit = microui.Effect(rng.IntN(2))
 						w.View.Pressable = rng.IntN(2) == 0
+						w.View.Reveal[rng.IntN(2)] = rng.IntN(2)
+						w.View.DragHandle = rng.IntN(2)
 						w.Shift.Y = rng.IntN(3)
 					}
 					w.Content = microui.Vec2{X: rng.IntN(3), Y: rng.IntN(3)}

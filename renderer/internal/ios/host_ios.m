@@ -13,7 +13,7 @@ extern void muiGoEvent(int32_t kind, int32_t slot, float a, float b, float c, fl
 extern void muiGoEdit(int32_t slot, char *s, int n);
 extern void muiGoFrame(void);
 
-enum { EvViewport = 2, EvAction, EvScroll, EvMove, EvDown, EvUp, EvFocus = 10, EvGesture, EvSlide = 14, EvKeyboard, EvCorners, EvAppearance };
+enum { EvViewport = 2, EvAction, EvScroll, EvMove, EvDown, EvUp, EvFocus = 10, EvGesture, EvSlide = 14, EvKeyboard, EvCorners, EvAppearance, EvDrag, EvPull };
 enum { KindGroup = 1, KindClip, KindScroll, KindButton, KindBox, KindText, KindIcon, KindField, KindArea, KindView, KindImage, KindSlider, KindDate };
 enum { OpCreate = 1, OpRemove, OpMove, OpProps, OpBackground, OpForget, OpExit };
 enum {
@@ -37,6 +37,7 @@ enum {
   PropMotion = 1 << 17,
   PropImage = 1 << 18,
   PropValue = 1 << 19,
+  PropTouch = 1 << 20,
 };
 enum {
   StateLoading = 1 << 0,
@@ -50,10 +51,13 @@ enum {
   StateLongPress = 1 << 8,
   StateClip = 1 << 9,
   StateSelected = 1 << 10,
+  StateDrag = 1 << 11,
   StateSwipeShift = 16,
 };
 enum { EffectFade = 1, EffectZoom = 2, EffectLeft = 4, EffectRight = 8, EffectTop = 16, EffectBottom = 32, EffectNear = 64 };
 enum { SwipeLeft = 1, SwipeRight = 2, SwipeUp = 4, SwipeDown = 8, SwipeFromEdge = 16 };
+enum { PullLeft = 1, PullRight, PullArm, PullDisarm, PullOpen, PullClose };
+enum { DragStart = 1, DragMove, DragEnd, DragCancel };
 enum { RoleButton = 1, RoleCheckbox, RoleSwitch, RoleTab, RoleHeading, RoleImage, RoleDialog };
 enum {
   TraitNoCorrect = 1 << 16,
@@ -400,8 +404,22 @@ static void animate(int ms, int curve, void (^changes)(void)) {
 @property(nonatomic) BOOL change, fresh;
 @property(nonatomic) UIPanGestureRecognizer *pan;
 @property(nonatomic) UILongPressGestureRecognizer *hold;
-@property(nonatomic) int dragging; // the direction it is being dragged in
+@property(nonatomic) int dragging; // the direction it is being swiped in
+@property(nonatomic) int revealRight, revealLeft, handle;
+@property(nonatomic) CGFloat pulledFrom; // its offset when a swipe began
+@property(nonatomic) int side;           // which of its sides is being swiped to: -1 is left
+@property(nonatomic) BOOL armed;         // letting go now does something
+@property(nonatomic) UILongPressGestureRecognizer *lift, *grip;
+@property(nonatomic) CGPoint grab;       // where in it the finger is that drags it
 @end
+
+// The view being dragged about, if any, and where on the surface the finger is.
+static MUIPane *lifted;
+static CGPoint finger;
+
+static void buzz(UIImpactFeedbackStyle how) {
+  [[[UIImpactFeedbackGenerator alloc] initWithStyle:how] impactOccurred];
+}
 
 @implementation MUIPane
 
@@ -423,7 +441,8 @@ static void animate(int ms, int curve, void (^changes)(void)) {
 - (void)show {
   self.bounds = (CGRect){CGPointZero, self.place.size};
   self.center = CGPointMake(CGRectGetMidX(self.place), CGRectGetMidY(self.place));
-  if (!self.dragging) self.transform = [self poseMoved:CGPointZero scaled:1];
+  if (lifted == self) [self follow];
+  else if (!self.dragging) self.transform = [self poseMoved:CGPointZero scaled:1];
   self.alpha = self.opacity;
   self.backgroundColor = self.fill;
   self.layer.cornerRadius = MIN(self.radius, MIN(self.place.size.width, self.place.size.height) / 2);
@@ -485,6 +504,76 @@ static void animate(int ms, int curve, void (^changes)(void)) {
     [self addGestureRecognizer:self.hold];
   }
   self.hold.enabled = (b & StateLongPress) != 0;
+
+  if (b & StateDrag && !self.lift) {
+    self.lift = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(lifting:)];
+    self.lift.minimumPressDuration = 0.3;
+    self.grip = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(lifting:)];
+    self.grip.minimumPressDuration = 0;
+    for (UILongPressGestureRecognizer *g in @[ self.lift, self.grip ]) {
+      g.delegate = self;
+      [self addGestureRecognizer:g];
+    }
+  }
+  self.lift.enabled = self.grip.enabled = (b & StateDrag) != 0;
+}
+
+// ---- being dragged about
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)touch {
+  BOOL onHandle = [touch locationInView:self].x > self.bounds.size.width - self.handle;
+  return g == self.grip ? onHandle : g == self.lift ? !onHandle : YES;
+}
+
+// follow puts the view where the finger is.
+- (void)follow {
+  CGPoint p = [root convertPoint:finger toView:self.superview];
+  CGPoint by = CGPointMake(p.x - self.grab.x - self.place.origin.x, p.y - self.grab.y - self.place.origin.y);
+  self.transform = [self poseMoved:by scaled:1.03];
+}
+
+// raise has the view, and what it is in up to what scrolls, on top.
+- (void)raise:(BOOL)on {
+  for (UIView *v = self; v && v != root && ![v.superview isKindOfClass:UIScrollView.class]; v = v.superview)
+    v.layer.zPosition = on ? 1000 : 0;
+}
+
+- (void)lifting:(UILongPressGestureRecognizer *)g {
+  if (self.slot < 0 && lifted != self) return;
+  finger = [g locationInView:root];
+  switch (g.state) {
+    case UIGestureRecognizerStateBegan: {
+      CGPoint p = [g locationInView:self.superview];
+      self.grab = CGPointMake(p.x - self.place.origin.x, p.y - self.place.origin.y);
+      lifted = self;
+      buzz(UIImpactFeedbackStyleMedium);
+      [self raise:YES];
+      self.layer.shadowOpacity = 0.4;
+      self.layer.shadowRadius = 12;
+      self.layer.shadowOffset = CGSizeMake(0, 6);
+      animate(150, 0, ^{ [self follow]; });
+      muiGoEvent(EvDrag, self.slot, finger.x, finger.y, DragStart, 0, 0, 0);
+      break;
+    }
+    case UIGestureRecognizerStateChanged:
+      if (lifted != self) break;
+      [self follow];
+      if (self.slot >= 0) muiGoEvent(EvDrag, self.slot, finger.x, finger.y, DragMove, 0, 0, 0);
+      break;
+    default: {
+      if (lifted != self) break;
+      lifted = nil;
+      BOOL ended = g.state == UIGestureRecognizerStateEnded;
+      if (self.slot >= 0) muiGoEvent(EvDrag, self.slot, finger.x, finger.y, ended ? DragEnd : DragCancel, 0, 0, 0);
+      if (self.slot < 0) break; // gone as a result
+      animate(220, 0, ^{ [self show]; });
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 230 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        if (lifted == self) return;
+        [self raise:NO];
+        [self restyle]; // its usual shadow
+      });
+    }
+  }
 }
 
 // Without a label, it is called what is written in it.
@@ -553,6 +642,10 @@ static void animate(int ms, int curve, void (^changes)(void)) {
   int swipe = self.bits >> StateSwipeShift;
   CGPoint v = [self.pan velocityInView:self], at = [self.pan locationInView:self];
   int dir = fabs(v.x) > fabs(v.y) ? (v.x > 0 ? SwipeRight : SwipeLeft) : (v.y > 0 ? SwipeDown : SwipeUp);
+  if (self.reveals) { // one that is aside can also be swiped back
+    if (self.offset.x < 0) swipe |= SwipeRight;
+    if (self.offset.x > 0) swipe |= SwipeLeft;
+  }
   if (!(swipe & dir)) return NO;
   if (swipe & SwipeFromEdge) {
     CGSize s = self.bounds.size;
@@ -576,7 +669,49 @@ static void animate(int ms, int curve, void (^changes)(void)) {
   return g == self.pan && [other.view isKindOfClass:UIScrollView.class];
 }
 
+- (BOOL)reveals { return self.revealLeft > 0 || self.revealRight > 0; }
+
+// pulled handles a swipe that reveals what is behind the view.
+- (void)pulled:(CGFloat)by {
+  CGFloat w = self.bounds.size.width;
+  if (self.pan.state == UIGestureRecognizerStateBegan) {
+    self.armed = NO;
+    self.pulledFrom = self.offset.x;
+    self.side = self.pulledFrom < 0 || (self.pulledFrom == 0 && self.dragging == SwipeLeft) ? -1 : 1;
+    if (self.pulledFrom == 0 && self.slot >= 0)
+      muiGoEvent(EvPull, self.slot, self.side < 0 ? PullLeft : PullRight, 0, 0, 0, 0, 0);
+  }
+  CGFloat p = self.pulledFrom + by;
+  p = self.side < 0 ? MIN(MAX(p, -w), 0) : MAX(MIN(p, w), 0);
+  if (self.pan.state == UIGestureRecognizerStateBegan || self.pan.state == UIGestureRecognizerStateChanged) {
+    self.transform = [self poseMoved:CGPointMake(p - self.offset.x, 0) scaled:1];
+    BOOL far = fabs(p) > w * 0.55;
+    if (far != self.armed && self.slot >= 0) {
+      self.armed = far;
+      buzz(far ? UIImpactFeedbackStyleMedium : UIImpactFeedbackStyleLight);
+      muiGoEvent(EvPull, self.slot, far ? PullArm : PullDisarm, 0, 0, 0, 0, 0);
+    }
+    return;
+  }
+  CGFloat speed = [self.pan velocityInView:self.superview].x * self.side;
+  int reach = self.side < 0 ? self.revealLeft : self.revealRight;
+  BOOL ended = self.pan.state == UIGestureRecognizerStateEnded;
+  self.dragging = 0;
+  if (self.slot < 0) return;
+  if (ended && self.armed && speed > -300) {
+    muiGoEvent(EvGesture, self.slot, (self.side < 0 ? SwipeLeft : SwipeRight) << 1, 0, 0, 0, 0, 0);
+  } else {
+    BOOL open = ended && (speed > 300 || (speed > -300 && fabs(p) > reach / 2.0));
+    muiGoEvent(EvPull, self.slot, open ? PullOpen : PullClose, 0, 0, 0, 0, 0);
+  }
+  if (self.slot >= 0) animate(220, 0, ^{ [self show]; });
+}
+
 - (void)panned {
+  if (self.reveals) {
+    [self pulled:[self.pan translationInView:self.superview].x];
+    return;
+  }
   CGPoint by = [self.pan translationInView:self.superview];
   BOOL sideways = self.dragging == SwipeLeft || self.dragging == SwipeRight;
   BOOL ahead = self.dragging == SwipeRight || self.dragging == SwipeDown;
@@ -1178,13 +1313,18 @@ static void props(UIView<MUIView> *v, uint32_t m, Reader *r) {
     float x = f32(r);
     if (slider.value != x) slider.value = x;
   }
+  if (m & PropTouch) {
+    pane.revealRight = i32(r);
+    pane.revealLeft = i32(r);
+    pane.handle = i32(r);
+  }
 
   if (text && m & (PropFrame | PropClip)) [text place];
   if (icon) [icon place];
   if (button) [button restyle];
   if (pane) {
     [pane restyle];
-    if (pane.fresh || !pane.change) [pane show];
+    if (pane.fresh || !pane.change || pane == lifted) [pane show];
     else [changed addObject:pane]; // animated, after the batch
   }
   if (field && m & ~(PropText)) [field restyle];
@@ -1291,6 +1431,7 @@ void muiApply(const uint8_t *ops, int n) {
   }
   for (void (^leave)(void) in leaving) leave();
   for (MUIPane *p in arrived) [p arrive];
+  if (lifted.superview) [lifted follow]; // what it is in may have scrolled
   for (MUIPane *p in changed)
     if (p.slot >= 0) animate(p.ms, p.curve, ^{ [p show]; });
   UIView *on = focusOn, *off = focusOff;

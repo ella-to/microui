@@ -66,6 +66,7 @@ type node struct {
 	motion  motion
 	image   image
 	value   float32
+	touch   touch
 }
 
 type edges struct{ l, t, r, b int32 }
@@ -75,6 +76,9 @@ type pose struct {
 	fade, scale, turn float32
 	offset            microui.Vec2
 }
+
+// touch is how a view responds to being dragged.
+type touch struct{ revealRight, revealLeft, handle int32 }
 
 // image is what an image view shows.
 type image struct {
@@ -130,6 +134,7 @@ const (
 	propMotion              // enter|exit<<8|curve<<16|change<<24, milliseconds
 	propImage               // image id, fit, text (URL)
 	propValue               // float
+	propTouch               // how far it reveals when swiped right and left, width of handle
 )
 
 // Bits of propState.
@@ -145,6 +150,7 @@ const (
 	StateLongPress
 	StateClip
 	StateSelected
+	StateDrag
 
 	StateSwipeShift = 16 // microui.Swipe goes here
 )
@@ -176,7 +182,7 @@ var kindProps = [...]uint32{
 
 	Image: propFrame | propRadius | propHint | propImage,
 
-	View: propFrame | propFill | propRadius | propState | propHint | propTraits | propShadow | propPose | propMotion,
+	View: propFrame | propFill | propRadius | propState | propHint | propTraits | propShadow | propPose | propMotion | propTouch,
 }
 
 const fieldProps = propFrame | propText | propFont | propInk | propFill | propRadius | propState |
@@ -285,7 +291,9 @@ func (n *node) setView(v *microui.View) {
 	set(v.LongPress, StateLongPress)
 	set(v.Clip, StateClip)
 	set(v.Selected, StateSelected)
+	set(v.Drag != microui.DragNone, StateDrag)
 	n.state |= uint32(v.Swipe) << StateSwipeShift
+	n.touch = touch{int32(v.Reveal[0]), int32(v.Reveal[1]), int32(v.DragHandle)}
 
 	n.pose = pose{fade: v.Fade, scale: v.Scale, turn: v.Turn, offset: v.Offset}
 	if v.Scale == 0 {
@@ -733,6 +741,9 @@ func (d *Differ) update(old, n *node) {
 	if old.pose != n.pose {
 		m |= propPose
 	}
+	if old.touch != n.touch {
+		m |= propTouch
+	}
 	if old.value != n.value {
 		m |= propValue
 	}
@@ -851,6 +862,11 @@ func (d *Differ) props(n *node, m uint32) {
 	}
 	if m&propValue != 0 {
 		d.float(n.value)
+	}
+	if m&propTouch != 0 {
+		d.word(uint32(n.touch.revealRight))
+		d.word(uint32(n.touch.revealLeft))
+		d.word(uint32(n.touch.handle))
 	}
 }
 

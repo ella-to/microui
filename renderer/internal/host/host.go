@@ -100,6 +100,12 @@ const (
 	// as large as usual. Also sent when fonts change for another reason, such
 	// as one having been loaded.
 	Appearance
+	// Drag: the view in Slot is being dragged, at (A, B). C is the
+	// microui.DragPhase.
+	Drag
+	// Pull: the view in Slot is being swiped to reveal what is behind it. A is
+	// the microui.Pull.
+	Pull
 )
 
 // Event is something that happened on the platform, in layout units.

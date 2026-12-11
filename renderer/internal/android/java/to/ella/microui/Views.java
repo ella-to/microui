@@ -21,6 +21,7 @@ import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
@@ -50,12 +51,15 @@ final class Views {
     private static final int CONTENT = 1 << 9, SCROLL = 1 << 10;
     private static final int PAD = 1 << 11, HINT = 1 << 12, TRAITS = 1 << 13, ACCENT = 1 << 14;
 
-    private static final int SHADOW = 1 << 15, POSE = 1 << 16, MOTION = 1 << 17, IMAGE = 1 << 18, VALUE = 1 << 19;
+    private static final int SHADOW = 1 << 15, POSE = 1 << 16, MOTION = 1 << 17, IMAGE = 1 << 18, VALUE = 1 << 19, TOUCH = 1 << 20;
 
     private static final int NO_CORRECT = 1 << 16, PASSWORD = 1 << 17;
     private static final int READ_ONLY = 1 << 18, SELECT_ON_FOCUS = 1 << 19;
 
     private Views() {}
+
+    /** The view being dragged about, if any. */
+    static Pane lifted;
 
     /** A view of a scene node. Views of removed nodes have slot -1. */
     interface Node {
@@ -1520,6 +1524,11 @@ final class Views {
                 change = w >>> 24 != 0;
                 ms = ops.getInt();
             }
+            if ((mask & TOUCH) != 0) {
+                revealRight = px(ops.getInt());
+                revealLeft = px(ops.getInt());
+                handle = px(ops.getInt());
+            }
             if ((mask & (HINT | TRAITS | STATE)) != 0) {
                 describe();
             }
@@ -1532,6 +1541,10 @@ final class Views {
                     a.addUpdateListener(v -> g.setColor((int) v.getAnimatedValue()));
                     a.start();
                 }
+            }
+            if (lifted == this) {
+                follow();
+                return;
             }
             if (animated && (movedX != 0 || movedY != 0)) {
                 // It is laid out where it belongs, and moves there from where it was.
@@ -1638,7 +1651,7 @@ final class Views {
 
         @Override
         public void requestDisallowInterceptTouchEvent(boolean disallow) {
-            if (swipe() == 0) {
+            if (swipe() == 0 && !draggable()) {
                 super.requestDisallowInterceptTouchEvent(disallow);
             } else if (getParent() != null) {
                 // This view decides for itself; what it is in should not.
@@ -1648,7 +1661,7 @@ final class Views {
 
         @Override
         public boolean onInterceptTouchEvent(MotionEvent e) {
-            return swipe() != 0 && follow(e);
+            return handles() && follow(e);
         }
 
         @Override
@@ -1658,10 +1671,10 @@ final class Views {
                 touchX = e.getX();
                 touchY = e.getY();
             }
-            if (swipe() == 0) {
+            if (!handles()) {
                 return super.onTouchEvent(e);
             }
-            boolean was = dragging;
+            boolean was = dragging || lifted == this;
             if (!follow(e)) {
                 return super.onTouchEvent(e);
             }
@@ -1674,8 +1687,184 @@ final class Views {
             return true;
         }
 
+        private boolean draggable() {
+            return (state & Host.DRAGGABLE) != 0;
+        }
+
+        private boolean handles() {
+            return swipe() != 0 || draggable() || x != 0 && reveals();
+        }
+
+        // ---- being dragged about
+
+        private int revealRight, revealLeft, handle;
+        private float fingerX, fingerY; // on the screen
+        private float grabX, grabY; // where in the view the finger is that drags it
+        private final Runnable liftSoon = this::lift;
+
+        /** Puts the view where the finger is. */
+        void follow() {
+            if (getParent() == null) {
+                return;
+            }
+            int[] at = new int[2];
+            ((View) getParent()).getLocationOnScreen(at);
+            Place p = (Place) getLayoutParams();
+            animate().cancel();
+            setTranslationX(fingerX - at[0] - grabX - p.left);
+            setTranslationY(fingerY - at[1] - grabY - p.top);
+            setScaleX(scale * 1.03f);
+            setScaleY(scale * 1.03f);
+        }
+
+        /** Has the view, and what it is in up to what scrolls, on top. */
+        private void raise(boolean on) {
+            for (View v = this; v instanceof Group && !(v instanceof Content) && v != Host.surface; v = (View) v.getParent()) {
+                v.setTranslationZ(on ? px(16) : 0);
+            }
+        }
+
+        private void report(int phase) {
+            if (slot <= 0) {
+                return;
+            }
+            int[] origin = new int[2];
+            Host.surface.getLocationOnScreen(origin);
+            Host.nativeEvent(
+                    Host.EV_DRAG, slot, (fingerX - origin[0]) / Host.density,
+                    (fingerY - origin[1]) / Host.density, phase, 0, 0, 0);
+        }
+
+        private void lift() {
+            if (slot <= 0 || lifted != null || getParent() == null) {
+                return;
+            }
+            int[] at = new int[2];
+            ((View) getParent()).getLocationOnScreen(at);
+            Place p = (Place) getLayoutParams();
+            grabX = fingerX - at[0] - p.left;
+            grabY = fingerY - at[1] - p.top;
+            lifted = this;
+            setPressed(false);
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+            getParent().requestDisallowInterceptTouchEvent(true);
+            raise(true);
+            follow();
+            report(1);
+        }
+
+        private void drop(int phase) {
+            lifted = null;
+            report(phase);
+            if (slot <= 0) {
+                return; // gone as a result
+            }
+            // It may belong elsewhere by now: from where the finger left it, there it goes.
+            animate().setDuration(220).translationX(x).translationY(y).scaleX(scale).scaleY(scale);
+            postDelayed(
+                    () -> {
+                        if (lifted != this) {
+                            raise(false);
+                        }
+                    },
+                    230);
+        }
+
+        // ---- revealing what is behind it
+
+        private int side; // which of its sides it is being swiped to: -1 is left
+        private boolean armed; // letting go now does something
+
+        private boolean reveals() {
+            return revealLeft > 0 || revealRight > 0;
+        }
+
+        private void pull(int what) {
+            if (slot > 0) {
+                Host.nativeEvent(Host.EV_PULL, slot, what, 0, 0, 0, 0, 0);
+            }
+        }
+
+        private float pulledFrom; // its offset when the swipe began
+
+        private float pulledTo(float dx) {
+            float p = pulledFrom + dx, w = getWidth();
+            return side < 0 ? Math.min(Math.max(p, -w), 0) : Math.max(Math.min(p, w), 0);
+        }
+
+        private void pulled(float dx) {
+            float p = pulledTo(dx);
+            setTranslationX(p);
+            boolean far = Math.abs(p) > getWidth() * 0.55f;
+            if (far != armed) {
+                armed = far;
+                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                pull(far ? 3 : 4);
+            }
+        }
+
+        private void letGo(float dx, float speed, boolean ended) {
+            if (slot <= 0) {
+                return;
+            }
+            float p = Math.abs(pulledTo(dx));
+            int reach = side < 0 ? revealLeft : revealRight;
+            speed *= side;
+            float fling = px(1) * 0.4f;
+            if (ended && armed && speed > -fling) {
+                Host.nativeEvent(Host.EV_GESTURE, slot, (side < 0 ? 1 : 2) << 1, 0, 0, 0, 0, 0);
+            } else {
+                pull(ended && (speed > fling || speed > -fling && p > reach / 2f) ? 5 : 6);
+            }
+            if (slot > 0) {
+                animate().setDuration(220).translationX(x).translationY(y);
+            }
+        }
+
         /** Handles a touch, reporting whether it is part of a drag. */
         private boolean follow(MotionEvent e) {
+            fingerX = e.getRawX();
+            fingerY = e.getRawY();
+            if (lifted == this) {
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_MOVE:
+                        follow();
+                        report(2);
+                        break;
+                    case MotionEvent.ACTION_UP:
+                        drop(3);
+                        break;
+                    case MotionEvent.ACTION_CANCEL:
+                        drop(4);
+                        break;
+                }
+                return true;
+            }
+            if (draggable()) {
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        startX = fingerX;
+                        startY = fingerY;
+                        removeCallbacks(liftSoon);
+                        if (handle > 0 && e.getX() > getWidth() - handle) {
+                            lift();
+                            return true;
+                        }
+                        postDelayed(liftSoon, 350);
+                        break;
+                    case MotionEvent.ACTION_MOVE:
+                        float moved = Math.max(Math.abs(fingerX - startX), Math.abs(fingerY - startY));
+                        if (moved > ViewConfiguration.get(getContext()).getScaledTouchSlop()) {
+                            removeCallbacks(liftSoon);
+                        }
+                        break;
+                    default:
+                        removeCallbacks(liftSoon);
+                }
+                if (swipe() == 0) {
+                    return false;
+                }
+            }
             float dx = e.getRawX() - startX, dy = e.getRawY() - startY;
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
@@ -1694,7 +1883,11 @@ final class Views {
                             return false;
                         }
                         dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 2 : 1) : (dy > 0 ? 8 : 4);
-                        if ((swipe() & dir) == 0 || !atEdge() || scrolls(this, dir)) {
+                        int can = swipe();
+                        if (reveals()) { // one that is aside can also be swiped back
+                            can |= x < 0 ? 2 : x > 0 ? 1 : 0;
+                        }
+                        if ((can & dir) == 0 || !atEdge() || scrolls(this, dir)) {
                             watching = false;
                             return false;
                         }
@@ -1704,6 +1897,18 @@ final class Views {
                         }
                         animate().cancel();
                         setAlpha(alpha);
+                        if (reveals()) {
+                            armed = false;
+                            pulledFrom = x;
+                            side = x < 0 || x == 0 && dir == 1 ? -1 : 1;
+                            if (x == 0) {
+                                pull(side < 0 ? 1 : 2);
+                            }
+                        }
+                    }
+                    if (reveals()) {
+                        pulled(dx);
+                        return true;
                     }
                     if ((dir & 3) != 0) {
                         setTranslationX(x + along(dx));
@@ -1716,6 +1921,11 @@ final class Views {
                     watching = false;
                     if (!dragging) {
                         return false;
+                    }
+                    if (reveals()) {
+                        dragging = false;
+                        letGo(dx, dx / Math.max(e.getEventTime() - startTime, 1), e.getActionMasked() == MotionEvent.ACTION_UP);
+                        return true;
                     }
                     float far = Math.abs(along((dir & 3) != 0 ? dx : dy));
                     float size = (dir & 3) != 0 ? getWidth() : getHeight();

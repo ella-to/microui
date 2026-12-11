@@ -341,6 +341,12 @@ loop:
 			}
 			ctx.InputGesture(e.id, res|microui.ResSwipe(microui.Swipe(e.x>>1)))
 			break loop
+		case host.Drag:
+			ctx.InputDrag(e.id, microui.DragPhase(e.value), e.x, e.y)
+			break loop
+		case host.Pull:
+			ctx.InputPull(e.id, microui.Pull(e.x))
+			break loop
 		case host.Slide:
 			if id, _ := n.scene.Lookup(e.slot); id == e.id {
 				n.scene.NoteSlide(e.slot, e.value)
@@ -445,6 +451,34 @@ func (n *Native) event(e host.Event) {
 	case host.URL:
 		ev.text = e.Text
 		n.queue = append(n.queue, ev, step)
+	case host.Drag:
+		id, ok := n.scene.Lookup(e.Slot)
+		if !ok {
+			return
+		}
+		ev.id, ev.value = id, e.C
+		move := func(v nativeEvent) bool {
+			return v.kind == host.Drag && v.id == id && v.value == float32(microui.DragMove)
+		}
+		if i := len(n.queue) - 1; i >= 0 && move(ev) && move(n.queue[i]) {
+			n.queue[i] = ev // only the latest position matters
+			return
+		}
+		n.queue = append(n.queue, ev)
+		if !move(ev) {
+			n.queue = append(n.queue, step)
+			n.tick() // it is picked up or put down at once
+			return
+		}
+	case host.Pull:
+		id, ok := n.scene.Lookup(e.Slot)
+		if !ok {
+			return
+		}
+		ev.id = id
+		n.queue = append(n.queue, ev, step)
+		n.tick() // what is revealed has to be there
+		return
 	case host.Gesture:
 		id, ok := n.scene.Lookup(e.Slot)
 		if !ok {

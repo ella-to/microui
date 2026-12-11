@@ -5,12 +5,12 @@ globalThis.microuiHost = function () {
   "use strict";
 
   const VIEWPORT = 2, ACTION = 3, SCROLL = 4, MOVE = 5, DOWN = 6, UP = 7, SCROLLBAR = 8,
-    EDIT = 9, FOCUS = 10, GESTURE = 11, BACK = 12, URL_IS = 13, SLIDE = 14, KEYBOARD = 15, APPEARANCE = 17;
+    EDIT = 9, FOCUS = 10, GESTURE = 11, BACK = 12, URL_IS = 13, SLIDE = 14, KEYBOARD = 15, APPEARANCE = 17, DRAG = 18, PULL = 19;
   const GROUP = 1, CLIP = 2, SCROLLER = 3, BUTTON = 4, BOX = 5, TEXT = 6, ICON = 7,
     FIELD = 8, AREA = 9, VIEW = 10, IMAGE = 11,
     SLIDER = 12, DATE = 13;
   const LOADING = 1, DISABLED = 2, PLATFORM = 4, CENTER = 8, RIGHT = 16, FOCUSED = 32,
-    INERT = 64, PRESSABLE = 128, LONG_PRESS = 256, CLIPPED = 512, SELECTED = 1024, SWIPE_SHIFT = 16;
+    INERT = 64, PRESSABLE = 128, LONG_PRESS = 256, CLIPPED = 512, SELECTED = 1024, DRAGGABLE = 2048, SWIPE_SHIFT = 16;
   const NO_CORRECT = 1 << 16, PASSWORD = 1 << 17, READ_ONLY = 1 << 18, SELECT_ON_FOCUS = 1 << 19;
   // Attributes by the value of microui.Keyboard, ReturnKey, Caps and Autofill.
   const inputModes = ["text", "email", "url", "numeric", "decimal", "tel", "search"];
@@ -413,13 +413,26 @@ globalThis.microuiHost = function () {
       : [r.left + r.width / 2 - o.left, r.top + r.height / 2 - o.top];
   }
 
-  // Makes a view respond to presses, long presses and swipes.
+  // The view being dragged, if any: {follow}, which puts it under the finger.
+  let lifted = null;
+
+  const RIGHTWARD = 2, LEFTWARD = 1, DOWNWARD = 8, UPWARD = 4; // microui.Swipe
+  const buzz = () => navigator.vibrate?.(10);
+
+  // Makes a view respond to presses, long presses, swipes and drags.
   function touchable(v) {
     const el = v.el;
-    let start = null, dragging = false, held = 0, swallow = false;
+    let start = null;     // where the pointer went down
+    let swiping = false;  // the view is following it, as a swipe
+    let held = 0;         // timer of a long press, or of picking the view up
+    let swallow = false;  // the click to come is not one
+    let mine_ = null;     // what lifted is while this view is being dragged
+    let last = null;      // the pointer's position, while it is
+
     // Whatever was pressed is in this view and not in something in it that
     // responds itself.
-    const mine = (ev) => ev.target.closest(".mui-b, .mui-f, .mui-p, .mui-r") === el || !ev.target.closest(".mui-b, .mui-f, .mui-p, .mui-r");
+    const others = ".mui-b, .mui-f, .mui-p, .mui-r";
+    const mine = (ev) => [el, null].includes(ev.target.closest(others));
     const press = (ev) => {
       if (swallow) { swallow = false; return; }
       if (!(v.state & PRESSABLE) || v.slot < 0 || !mine(ev)) return;
@@ -431,67 +444,167 @@ globalThis.microuiHost = function () {
       ev.preventDefault();
       press(ev);
     });
-    el.addEventListener("contextmenu", (ev) => { if (v.state & LONG_PRESS) ev.preventDefault(); });
+    el.addEventListener("contextmenu", (ev) => { if (v.state & (LONG_PRESS | DRAGGABLE)) ev.preventDefault(); });
+
+    // ---- dragging it about
+
+    // above is the view and what it is in, up to what scrolls: what has to be
+    // on top for it to be.
+    const above = () => {
+      const all = [];
+      for (let e = el; e && e !== root && !e.parentElement?.classList.contains("mui-s"); e = e.parentElement) all.push(e);
+      return all;
+    };
+    const report = (phase) => {
+      const o = root.getBoundingClientRect();
+      if (v.slot >= 0) send(DRAG, v.slot, last.x - o.left, last.y - o.top, phase);
+    };
+    const follow = () => {
+      const p = el.parentElement?.getBoundingClientRect();
+      if (p) el.style.transform = transform(v, px(last.x - p.left - start.grabX - el.offsetLeft),
+        px(last.y - p.top - start.grabY - el.offsetTop), 1.03);
+    };
+    const lift = (ev) => {
+      const p = el.parentElement.getBoundingClientRect();
+      last = { x: ev.clientX, y: ev.clientY };
+      start.grabX = last.x - p.left - el.offsetLeft;
+      start.grabY = last.y - p.top - el.offsetTop;
+      swallow = true;
+      lifted = mine_ = { follow };
+      for (const e of above()) e.style.zIndex = 1000;
+      el.style.transition = "box-shadow .15s";
+      el.style.boxShadow = "0 8px 24px rgba(0, 0, 0, .4)";
+      el.setPointerCapture(ev.pointerId);
+      buzz();
+      follow();
+      report(1);
+    };
+    const drop = (phase) => {
+      lifted = mine_ = null;
+      report(phase);
+      if (v.slot < 0) return;
+      follow(); // from where it now belongs, which may be elsewhere
+      const from = el.style.transform;
+      el.style.transform = transform(v);
+      el.style.boxShadow = "";
+      if (v.motion) setMotion(v); else el.style.transition = "";
+      el.animate([{ transform: from }, { transform: transform(v) || "none" }], { duration: 220, easing: curves[0] });
+      setTimeout(() => { if (!mine_) for (const e of above()) e.style.zIndex = ""; }, 230);
+    };
+    // Keeps the page from scrolling under a finger that drags something.
+    el.addEventListener("touchmove", (ev) => { if (mine_ || start?.grip) ev.preventDefault(); }, { passive: false });
+
+    // ---- touching it
+
     el.addEventListener("pointerdown", (ev) => {
       swallow = false;
       if (!ev.isPrimary || ev.button > 0 || ev.target.closest(".mui-f, .mui-r")) return;
-      start = { x: ev.clientX, y: ev.clientY, t: ev.timeStamp };
-      if (v.state & LONG_PRESS) held = setTimeout(() => {
-        start = null;
-        swallow = true;
-        if (v.slot >= 0) send(GESTURE, v.slot, 1);
-      }, 500);
+      start = { x: ev.clientX, y: ev.clientY, t: ev.timeStamp, base: poseOf(v).x };
       const r = el.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top;
       start.edges = v.swipe & 16 ? (x < 28 ? 2 : x > r.width - 28 ? 1 : 0) | (y < 28 ? 8 : y > r.height - 28 ? 4 : 0) : 15;
+      if (v.state & DRAGGABLE && mine(ev)) {
+        start.grip = v.touch?.handle > 0 && x > r.width - v.touch.handle;
+        start.lift = start.grip || ev.pointerType === "mouse"; // as soon as it moves
+        if (start.grip) ev.stopPropagation();
+        if (!start.lift) held = setTimeout(() => lift(ev), 350);
+      } else if (v.state & LONG_PRESS) {
+        held = setTimeout(() => {
+          start = null;
+          swallow = true;
+          if (v.slot >= 0) send(GESTURE, v.slot, 1);
+        }, 500);
+      }
     });
     // blocked reports whether something in the view wants to scroll that way.
     const blocked = (target, dir) => {
       for (let e = target; e && e !== el; e = e.parentElement) {
-        if (dir === 8 && e.scrollTop > 0) return true;
-        if (dir === 4 && e.scrollTop < e.scrollHeight - e.clientHeight - 1) return true;
-        if (dir === 2 && e.scrollLeft > 0) return true;
-        if (dir === 1 && e.scrollLeft < e.scrollWidth - e.clientWidth - 1) return true;
+        if (dir === DOWNWARD && e.scrollTop > 0) return true;
+        if (dir === UPWARD && e.scrollTop < e.scrollHeight - e.clientHeight - 1) return true;
+        if (dir === RIGHTWARD && e.scrollLeft > 0) return true;
+        if (dir === LEFTWARD && e.scrollLeft < e.scrollWidth - e.clientWidth - 1) return true;
       }
       return false;
     };
+    const reveals = () => v.touch && (v.touch.right > 0 || v.touch.left > 0);
+    // offset returns how far the swipe has taken the view.
     const offset = (ev) => {
       const dx = ev.clientX - start.x, dy = ev.clientY - start.y;
-      return start.dir & 3 ? [start.dir === 2 ? Math.max(dx, 0) : Math.min(dx, 0), 0]
-        : [0, start.dir === 8 ? Math.max(dy, 0) : Math.min(dy, 0)];
+      if (reveals()) {
+        const w = el.clientWidth, p = start.base + dx;
+        return [(start.side < 0 ? Math.min(Math.max(p, -w), 0) : Math.max(Math.min(p, w), 0)) - start.base, 0];
+      }
+      return start.dir & 3 ? [start.dir === RIGHTWARD ? Math.max(dx, 0) : Math.min(dx, 0), 0]
+        : [0, start.dir === DOWNWARD ? Math.max(dy, 0) : Math.min(dy, 0)];
     };
     el.addEventListener("pointermove", (ev) => {
+      if (mine_) {
+        last = { x: ev.clientX, y: ev.clientY };
+        follow();
+        report(2);
+        ev.stopPropagation();
+        return;
+      }
       if (!start) return;
       const dx = ev.clientX - start.x, dy = ev.clientY - start.y;
-      if (!dragging) {
-        if (Math.hypot(dx, dy) < 8) return;
+      if (!swiping) {
+        if (Math.hypot(dx, dy) < (start.lift ? 4 : 8)) return;
         clearTimeout(held);
-        const dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 2 : 1) : (dy > 0 ? 8 : 4);
-        if (!(v.swipe & start.edges & dir) || blocked(ev.target, dir)) { start = null; return; }
-        dragging = swallow = true;
+        if (start.lift) { lift(ev); return; }
+        const dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? RIGHTWARD : LEFTWARD) : (dy > 0 ? DOWNWARD : UPWARD);
+        // One that is aside can also be swiped back.
+        const back = reveals() ? (start.base < 0 ? RIGHTWARD : start.base > 0 ? LEFTWARD : 0) : 0;
+        if (!((v.swipe & start.edges | back) & dir) || blocked(ev.target, dir)) { start = null; return; }
+        swiping = swallow = true;
         start.dir = dir;
         el.setPointerCapture(ev.pointerId);
         el.style.transition = "none";
+        if (reveals()) {
+          start.side = Math.sign(start.base) || (dir === RIGHTWARD ? 1 : -1);
+          if (!start.base) send(PULL, v.slot, start.side < 0 ? 1 : 2);
+        }
       }
       const [x, y] = offset(ev);
       el.style.transform = transform(v, px(x), px(y));
+      if (reveals()) {
+        const armed = Math.abs(start.base + x) > el.clientWidth * 0.55;
+        if (armed !== !!start.armed) {
+          start.armed = armed;
+          buzz();
+          send(PULL, v.slot, armed ? 3 : 4);
+        }
+      }
       ev.stopPropagation();
     });
     const end = (ev) => {
       clearTimeout(held);
-      if (dragging) {
+      const up = ev.type === "pointerup";
+      if (mine_) {
+        last = { x: ev.clientX || last.x, y: ev.clientY || last.y };
+        drop(up ? 3 : 4);
+        ev.stopPropagation();
+      } else if (swiping) {
         const [x, y] = offset(ev), far = Math.abs(x || y), ms = Math.max(ev.timeStamp - start.t, 1);
         const size = start.dir & 3 ? el.clientWidth : el.clientHeight;
-        if (ev.type === "pointerup" && v.slot >= 0 && (far > Math.min(size * 0.35, 160) || (far > 24 && far / ms > 0.5)))
+        const from = el.style.transform;
+        if (v.slot < 0) {
+          // it went while being swiped
+        } else if (reveals()) {
+          const p = Math.abs(start.base + x), fling = start.side * x / ms;
+          const reach = start.side < 0 ? v.touch.left : v.touch.right;
+          if (up && start.armed) send(GESTURE, v.slot, (start.side < 0 ? LEFTWARD : RIGHTWARD) << 1);
+          else send(PULL, v.slot, up && (fling > 0.4 || (fling > -0.4 && p > reach / 2)) ? 5 : 6);
+        } else if (up && (far > Math.min(size * 0.35, 160) || (far > 24 && far / ms > 0.5))) {
           send(GESTURE, v.slot, start.dir << 1);
-        if (v.slot >= 0) { // not gone as a result: back it goes
+        }
+        if (v.slot >= 0) { // not gone as a result: to where it belongs it goes
           el.style.transform = transform(v);
           if (v.motion) setMotion(v); else el.style.transition = "";
-          el.animate([{ transform: transform(v, px(x), px(y)) }, {}], { duration: 220, easing: curves[0] });
+          el.animate([{ transform: from }, { transform: transform(v) || "none" }], { duration: 220, easing: curves[0] });
         }
         ev.stopPropagation();
       }
       start = null;
-      dragging = false;
+      swiping = false;
     };
     el.addEventListener("pointerup", end);
     el.addEventListener("pointercancel", end);
@@ -561,6 +674,7 @@ globalThis.microuiHost = function () {
       }
     }
     for (const v of entering) if (v.slot >= 0) enter(v);
+    lifted?.follow(); // what is being dragged stays under the finger
     if (focusOn) focusOn.el.focus();
     else if (focusOff) focusOff.el.blur();
     focusOn = focusOff = null;
@@ -658,6 +772,7 @@ globalThis.microuiHost = function () {
         v.el.src = url || images[id];
       }
       if (m & 524288) { const x = f32(); if (+v.el.value !== x) v.el.value = x; }
+      if (m & 1048576) v.touch = { right: u32(), left: u32(), handle: u32() };
       if (m & 128 && v.kind === SLIDER) v.el.disabled = !!(state & DISABLED);
       if (m & 128 && v.kind === GROUP) v.el.inert = !!(state & INERT);
       if (m & (128 | 8192) && v.kind === VIEW) setView(v, state);

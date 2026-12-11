@@ -53,7 +53,7 @@ import java.util.regex.Pattern;
  */
 final class Host {
     static final int EV_ATTACH = 1, EV_VIEWPORT = 2, EV_ACTION = 3, EV_SCROLL = 4;
-    static final int EV_MOVE = 5, EV_DOWN = 6, EV_UP = 7, EV_FOCUS = 10, EV_GESTURE = 11, EV_SLIDE = 14, EV_KEYBOARD = 15, EV_CORNERS = 16, EV_APPEARANCE = 17;
+    static final int EV_MOVE = 5, EV_DOWN = 6, EV_UP = 7, EV_FOCUS = 10, EV_GESTURE = 11, EV_SLIDE = 14, EV_KEYBOARD = 15, EV_CORNERS = 16, EV_APPEARANCE = 17, EV_DRAG = 18, EV_PULL = 19;
 
     static final int KIND_SCROLL = 3, KIND_BUTTON = 4;
     static final int KIND_BOX = 5, KIND_TEXT = 6, KIND_ICON = 7;
@@ -62,7 +62,7 @@ final class Host {
 
     static final int LOADING = 1, DISABLED = 2, PLATFORM_LOOK = 4, CENTER = 8, RIGHT = 16;
     static final int FOCUSED = 32, INERT = 64, PRESSABLE = 128, LONG_PRESS = 256, CLIPPED = 512;
-    static final int SELECTED = 1024, SWIPE_SHIFT = 16;
+    static final int SELECTED = 1024, DRAGGABLE = 2048, SWIPE_SHIFT = 16;
 
     /** A font and its position in a line. Sizes are in pixels. */
     static final class Font {
@@ -499,6 +499,9 @@ final class Host {
         }
         arrived.clear();
         surface.stack();
+        if (Views.lifted != null) {
+            Views.lifted.follow(); // what it is in may have scrolled
+        }
         applyFocus();
     }
 
