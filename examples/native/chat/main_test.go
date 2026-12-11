@@ -57,13 +57,26 @@ func TestChat(t *testing.T) {
 }
 
 // BenchmarkChat is a frame of a chat of 1000 messages, all of which have to be
-// measured to know where the ones in view are.
+// measured to know where the ones in view are. It is drawn, but not turned
+// into text.
 func BenchmarkChat(b *testing.B) {
-	a, _, frame := testChat()
+	a := newApp(func() {})
+	term := renderer.NewHeadless(60, 40)
+	ctx := microui.New()
+	renderer.Connect(ctx, term)
+	st := term.Style()
+	ctx.Style = &st
 	for len(a.messages) < 1000 {
 		a.messages = append(a.messages, a.messages...)
 	}
 	a.messages = a.messages[:1000]
+	frame := func() {
+		ctx.InputViewport(60, 40, microui.Insets{})
+		ctx.Begin()
+		a.ui(ctx)
+		ctx.End()
+		renderer.Draw(term, ctx, term.Background())
+	}
 	frame()
 	b.ReportAllocs()
 	for b.Loop() {
