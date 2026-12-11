@@ -199,7 +199,7 @@ func (n *Native) DrawIcon(id microui.Icon, rect microui.Rect, color microui.Colo
 // Widgets implements NativeRenderer.
 func (n *Native) Widgets() microui.WidgetSet {
 	return microui.Widgets(microui.WidgetGroup, microui.WidgetClip, microui.WidgetScroll,
-		microui.WidgetButton, microui.WidgetTextbox, microui.WidgetTextarea)
+		microui.WidgetButton, microui.WidgetTextbox, microui.WidgetTextarea, microui.WidgetView)
 }
 
 // DrawWidget implements NativeRenderer.
@@ -269,6 +269,13 @@ loop:
 			ctx.InputMouseMove(e.x, e.y) // where a popup it opens belongs
 			ctx.InputAction(e.id)
 			break loop
+		case host.Gesture:
+			var res microui.Result
+			if e.x&1 != 0 {
+				res |= microui.ResLongPress
+			}
+			ctx.InputGesture(e.id, res|microui.ResSwipe(microui.Swipe(e.x>>1)))
+			break loop
 		case host.Edit:
 			// The scene learns of it along with the UI, not when it happened:
 			// a frame in between would take the old value for a correction.
@@ -326,6 +333,15 @@ func (n *Native) event(e host.Event) {
 			n.queue = append(n.queue, away)
 		}
 		n.tick() // respond within this display refresh, not the next
+		return
+	case host.Gesture:
+		id, ok := n.scene.Lookup(e.Slot)
+		if !ok {
+			return
+		}
+		ev.id = id
+		n.queue = append(n.queue, ev, step)
+		n.tick() // the view springs back unless the UI now says otherwise
 		return
 	case host.Edit:
 		id, ok := n.scene.Lookup(e.Slot)

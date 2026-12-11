@@ -3,9 +3,11 @@ package scene
 import (
 	"encoding/binary"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"strconv"
 	"testing"
+	"time"
 
 	"ella.to/microui"
 )
@@ -13,18 +15,20 @@ import (
 // view is a native view in a model of the native side.
 type view struct {
 	node
-	parent   *view
-	children []*view
+	parent    *view
+	children  []*view
+	forgotten bool
 }
 
 // model applies batches the way the native code does, and fails the test on
 // anything native code could not do.
 type model struct {
-	t     *testing.T
-	views map[uint32]*view
-	root  *view
-	bg    uint32
-	ops   map[uint32]int // how many of each operation
+	t      *testing.T
+	views  map[uint32]*view
+	root   *view
+	bg     uint32
+	ops    map[uint32]int // how many of each operation
+	exited []*view        // by the last batch
 }
 
 func newModel(t *testing.T) *model {
@@ -67,6 +71,7 @@ func (m *model) apply(b []byte) {
 		return s
 	}
 	clear(m.ops)
+	m.exited = nil
 	for len(b) > 0 {
 		w := u32()
 		slot := w >> 8
@@ -89,6 +94,18 @@ func (m *model) apply(b []byte) {
 			}
 			v.detach()
 			delete(m.views, slot)
+		case opForget:
+			m.get(slot).forgotten = true
+			delete(m.views, slot)
+		case opExit:
+			v := m.get(slot)
+			if ms := i(); ms <= 0 {
+				m.t.Fatalf("slot %d exits in %d ms", slot, ms)
+			}
+			v.forgotten = true
+			v.detach() // if into a fading ghost of itself
+			delete(m.views, slot)
+			m.exited = append(m.exited, v)
 		case opMove:
 			v, before := m.get(slot), u32()
 			v.detach()
@@ -156,6 +173,17 @@ func (m *model) apply(b []byte) {
 			if mask&propAccent != 0 {
 				v.accent = accent{col(), col()}
 			}
+			f32 := func() float32 { return math.Float32frombits(u32()) }
+			if mask&propShadow != 0 {
+				v.shadow = int32(i())
+			}
+			if mask&propPose != 0 {
+				v.pose = pose{fade: 1 - f32(), scale: f32(), turn: f32(), offset: microui.Vec2{X: i(), Y: i()}}
+			}
+			if mask&propMotion != 0 {
+				w := u32()
+				v.motion = motion{microui.Effect(w), microui.Effect(w >> 8), microui.Curve(w >> 16), w>>24 != 0, int32(u32())}
+			}
 		case opBackground:
 			m.bg = u32()
 		default:
@@ -201,6 +229,22 @@ func wanted(d *Differ) string {
 func commit(t *testing.T, d *Differ, m *model) {
 	t.Helper()
 	m.apply(d.Commit())
+	// Everything forgotten must be going away, or it would be there forever.
+	var check func(v *view, exiting bool)
+	check = func(v *view, exiting bool) {
+		if v.forgotten != exiting {
+			t.Fatalf("slot %d: forgotten is %v, exiting is %v", v.slot, v.forgotten, exiting)
+		}
+		for _, c := range v.children {
+			check(c, exiting)
+		}
+	}
+	for _, c := range m.root.children {
+		check(c, false)
+	}
+	for _, v := range m.exited {
+		check(v, true)
+	}
 	if got, want := m.String(), wanted(d); got != want {
 		t.Fatalf("native side has\n%s\nwant\n%s", got, want)
 	}
@@ -228,6 +272,14 @@ func TestRandomFrames(t *testing.T) {
 				switch k := rng.IntN(8); {
 				case k < 3 && depth < 4:
 					w.Kind = microui.WidgetKind(k) // group, clip, scroll
+					if rng.IntN(2) == 0 {
+						w.Kind = microui.WidgetView
+						w.View.Scale = float32(rng.IntN(3)) / 2
+						w.View.Offset.X = rng.IntN(2)
+						w.View.Motion.Exit = microui.Effect(rng.IntN(2))
+						w.View.Pressable = rng.IntN(2) == 0
+						w.Shift.Y = rng.IntN(3)
+					}
 					w.Content = microui.Vec2{X: rng.IntN(3), Y: rng.IntN(3)}
 					w.Scroll = microui.Vec2{X: rng.IntN(2), Y: rng.IntN(2)}
 					d.Open(&w)
@@ -411,6 +463,50 @@ func TestEditsAreNotEchoed(t *testing.T) {
 	if frame("", false); m.ops[opProps] != 1 || m.views[uint32(field)].state != 0 {
 		t.Fatalf("clearing and leaving took %v", m.ops)
 	}
+}
+
+// TestExit checks what goes with a view that exits, and what does not.
+func TestExit(t *testing.T) {
+	var d Differ
+	m := newModel(t)
+	leaving := microui.View{Motion: microui.Motion{Exit: microui.Fade, Duration: 100 * time.Millisecond}}
+	frame := func(root, view, inner bool) {
+		d.Begin(white)
+		if root {
+			d.Open(&microui.Widget{Kind: microui.WidgetGroup, ID: 1})
+			if view {
+				d.Open(&microui.Widget{Kind: microui.WidgetView, ID: 2, View: leaving})
+				d.Text("in the view", 1, row(0), white)
+				if inner {
+					d.Open(&microui.Widget{Kind: microui.WidgetView, ID: 3, View: leaving})
+					d.Text("further in", 1, row(0), white)
+					d.Close()
+				}
+				d.Close()
+			}
+			d.Text("beside it", 1, row(1), white)
+			d.Close()
+		}
+		commit(t, &d, m)
+	}
+	ops := func(exit, forget, remove int) {
+		t.Helper()
+		if m.ops[opExit] != exit || m.ops[opForget] != forget || m.ops[opRemove] != remove {
+			t.Fatalf("%d exits, %d forgotten, %d removed; want %d, %d, %d",
+				m.ops[opExit], m.ops[opForget], m.ops[opRemove], exit, forget, remove)
+		}
+	}
+	frame(true, true, true)
+	frame(true, false, false) // both views, and both texts in them
+	ops(2, 2, 0)
+	frame(true, true, true)
+	frame(true, true, false)
+	ops(1, 1, 0)
+	frame(false, false, false) // the window goes too, but waits for the view in it
+	ops(2, 2, 0)
+	frame(true, false, false)
+	frame(false, false, false)
+	ops(0, 0, 2) // with nothing to wait for, it goes at once
 }
 
 func TestClip(t *testing.T) {

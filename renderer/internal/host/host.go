@@ -68,6 +68,9 @@ const (
 	Edit
 	// Focus: the text field in Slot gained (A is 1) or lost (0) focus.
 	Focus
+	// Gesture: the view in Slot was held (bit 0 of A) or swiped (the bits of
+	// microui.Swipe, from bit 1).
+	Gesture
 )
 
 // Event is something that happened on the platform, in layout units.

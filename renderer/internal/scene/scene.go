@@ -11,6 +11,7 @@ package scene
 
 import (
 	"encoding/binary"
+	"math"
 	"slices"
 
 	"ella.to/microui"
@@ -29,9 +30,10 @@ const (
 	Icon
 	Textbox
 	Textarea
+	View // container with an appearance, gestures and animations
 )
 
-func (k Kind) container() bool { return k <= Scroll }
+func (k Kind) container() bool { return k <= Scroll || k == View }
 
 // node is one view. Two nodes that are equal (ignoring the bookkeeping at the
 // top) look the same.
@@ -56,9 +58,26 @@ type node struct {
 	hint    string
 	traits  uint32
 	accent  accent
+	shadow  int32
+	pose    pose
+	motion  motion
 }
 
 type edges struct{ l, t, r, b int32 }
+
+// pose is how a view is transformed.
+type pose struct {
+	fade, scale, turn float32
+	offset            microui.Vec2
+}
+
+// motion is how a view animates.
+type motion struct {
+	enter, exit microui.Effect
+	curve       microui.Curve
+	change      bool
+	ms          int32
+}
 
 type accent struct{ caret, selection microui.Color }
 
@@ -74,6 +93,8 @@ const (
 	opMove       = 3 // slot to insert before, or 0 for last
 	opProps      = 4 // property mask, then each property in bit order
 	opBackground = 5 // color
+	opForget     = 6 // the slot is free, but its view stays in its exiting parent
+	opExit       = 7 // milliseconds: play the exit animation, then remove; likewise free
 )
 
 const (
@@ -92,6 +113,9 @@ const (
 	propHint                // text
 	propTraits              // trait bits
 	propAccent              // caret selection
+	propShadow              // size
+	propPose                // opacity scale degrees (floats), x y
+	propMotion              // enter|exit<<8|curve<<16|change<<24, milliseconds
 )
 
 // Bits of propState.
@@ -102,6 +126,13 @@ const (
 	StateAlignCenter
 	StateAlignRight
 	StateFocused // text fields: has the keyboard
+	StateInert
+	StatePressable
+	StateLongPress
+	StateClip
+	StateSelected
+
+	StateSwipeShift = 16 // microui.Swipe goes here
 )
 
 // propTraits packs a text field's configuration: four bits each of
@@ -115,7 +146,7 @@ const (
 
 // kindProps is which properties each kind of view has.
 var kindProps = [...]uint32{
-	Group:  propFrame,
+	Group:  propFrame | propState,
 	Clip:   propFrame,
 	Scroll: propFrame | propContent | propScroll,
 	Button: propFrame | propText | propFont | propInk | propFill | propRadius | propState | propPad,
@@ -125,6 +156,8 @@ var kindProps = [...]uint32{
 
 	Textbox:  fieldProps,
 	Textarea: fieldProps,
+
+	View: propFrame | propFill | propRadius | propState | propHint | propTraits | propShadow | propPose | propMotion,
 }
 
 const fieldProps = propFrame | propText | propFont | propInk | propFill | propRadius | propState |
@@ -154,6 +187,7 @@ type Differ struct {
 	byKey   map[matchKey]int32
 	chain   []int32 // next prev node with the same key, or -1
 	claimed []bool
+	linger  []int32 // how long what is gone stays on screen
 	order   orderScratch
 }
 
@@ -192,15 +226,60 @@ func (d *Differ) Open(w *microui.Widget) {
 		k = Clip
 	case microui.WidgetScroll:
 		k = Scroll
+	case microui.WidgetView:
+		k = View
 	}
 	n := node{kind: k, id: w.ID}
-	if k == Scroll {
+	switch k {
+	case Group:
+		if w.Inert {
+			n.state = StateInert
+		}
+	case Scroll:
 		n.content, n.scroll = w.Content, w.Scroll
+	case View:
+		n.setView(&w.View)
+		if w.Inert {
+			n.state |= StateInert
+		}
 	}
 	d.add(n, w.Rect)
 	d.open = append(d.open, int32(len(d.cur)-1))
-	d.origin = append(d.origin, microui.Vec2{X: w.Rect.X, Y: w.Rect.Y})
+	d.origin = append(d.origin, microui.Vec2{X: w.Rect.X - w.Shift.X, Y: w.Rect.Y - w.Shift.Y})
 	d.clipped = false
+}
+
+// setView sets n's properties to those of v.
+func (n *node) setView(v *microui.View) {
+	n.fill = fill{rest: v.Fill, border: v.Border}
+	n.radius = int32(v.Radius)
+	n.hint = v.Label
+	n.traits = uint32(v.Role)
+	n.shadow = int32(v.Shadow)
+	set := func(on bool, bit uint32) {
+		if on {
+			n.state |= bit
+		}
+	}
+	set(v.Inert, StateInert)
+	set(v.Pressable, StatePressable)
+	set(v.LongPress, StateLongPress)
+	set(v.Clip, StateClip)
+	set(v.Selected, StateSelected)
+	n.state |= uint32(v.Swipe) << StateSwipeShift
+
+	n.pose = pose{fade: v.Fade, scale: v.Scale, turn: v.Turn, offset: v.Offset}
+	if v.Scale == 0 {
+		n.pose.scale = 1
+	}
+	m := &v.Motion
+	if m.Enter != 0 || m.Exit != 0 || m.Change {
+		d := m.Duration
+		if d <= 0 {
+			d = microui.DefaultDuration
+		}
+		n.motion = motion{m.Enter, m.Exit, m.Curve, m.Change, int32(d.Milliseconds())}
+	}
 }
 
 // Close ends the innermost container.
@@ -451,13 +530,40 @@ func (d *Differ) rematch() {
 
 	// Remove what is gone, children before parents, then create and update in
 	// order, parents before children.
+	//
+	// A view that has an exit animation lingers on screen while that plays,
+	// along with what is in it and what it is in. Its slot is free at once:
+	// from here on only the native side knows of it.
+	d.linger = append(d.linger[:0], make([]int32, len(d.prev))...)
+	gone := func(i int32) bool { return i >= 0 && !d.claimed[i] }
 	for i := len(d.prev) - 1; i >= 0; i-- {
-		if !d.claimed[i] {
-			s := d.prev[i].slot
-			d.word(opRemove | uint32(s)<<8)
-			d.free = append(d.free, s)
-			d.slots[s] = -1
+		n := &d.prev[i]
+		if d.claimed[i] {
+			continue
 		}
+		if n.motion.exit != 0 {
+			d.linger[i] = max(d.linger[i], n.motion.ms)
+		}
+		if gone(n.parent) {
+			d.linger[n.parent] = max(d.linger[n.parent], d.linger[i])
+		}
+	}
+	for i := len(d.prev) - 1; i >= 0; i-- {
+		if d.claimed[i] {
+			continue
+		}
+		s, p := d.prev[i].slot, d.prev[i].parent
+		switch {
+		case d.linger[i] > 0:
+			d.word(opExit | uint32(s)<<8)
+			d.word(uint32(d.linger[i]))
+		case gone(p) && d.linger[p] > 0:
+			d.word(opForget | uint32(s)<<8)
+		default:
+			d.word(opRemove | uint32(s)<<8)
+		}
+		d.free = append(d.free, s)
+		d.slots[s] = -1
 	}
 	for i := range d.cur {
 		n := &d.cur[i]
@@ -574,6 +680,15 @@ func (d *Differ) update(old, n *node) {
 	if old.accent != n.accent {
 		m |= propAccent
 	}
+	if old.shadow != n.shadow {
+		m |= propShadow
+	}
+	if old.pose != n.pose {
+		m |= propPose
+	}
+	if old.motion != n.motion {
+		m |= propMotion
+	}
 	if m != 0 {
 		d.props(n, m)
 	}
@@ -586,6 +701,8 @@ func (d *Differ) word(v uint32) { d.out = binary.LittleEndian.AppendUint32(d.out
 func (d *Differ) color(c microui.Color) {
 	d.word(uint32(c.A)<<24 | uint32(c.R)<<16 | uint32(c.G)<<8 | uint32(c.B))
 }
+
+func (d *Differ) float(f float32) { d.word(math.Float32bits(f)) }
 
 func (d *Differ) str(s string) {
 	d.word(uint32(len(s)))
@@ -656,6 +773,23 @@ func (d *Differ) props(n *node, m uint32) {
 	if m&propAccent != 0 {
 		d.color(n.accent.caret)
 		d.color(n.accent.selection)
+	}
+	if m&propShadow != 0 {
+		d.word(uint32(n.shadow))
+	}
+	if m&propPose != 0 {
+		d.float(1 - n.pose.fade)
+		d.float(n.pose.scale)
+		d.float(n.pose.turn)
+		d.vec(n.pose.offset)
+	}
+	if m&propMotion != 0 {
+		w := uint32(n.motion.enter) | uint32(n.motion.exit)<<8 | uint32(n.motion.curve)<<16
+		if n.motion.change {
+			w |= 1 << 24
+		}
+		d.word(w)
+		d.word(uint32(n.motion.ms))
 	}
 }
 
