@@ -9,6 +9,7 @@ that someone who has not seen the investigation can pick it up.
 | Item | Result | Before | After |
 |---|---|---|---|
 | C1 | Done | `TextLong` 48.6 µs, `Frame` 6.13 µs | 3.72 µs (−92%), 3.90 µs (−36%) |
+| C2, part 1 | Done | `ListRowsOffscreen` 116 µs, `ChoicesOffscreen` 74.6 µs | 44.2 µs (−62%), 20.6 µs (−72%) |
 
 ## Read this first
 

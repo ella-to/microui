@@ -309,6 +309,27 @@ func (c *Context) viewHeight() int {
 	return max(s.r.H, c.getLayout().max.Y+s.pad-s.r.Y)
 }
 
+// rememberView records where the view id is this frame.
+func (c *Context) rememberView(id ID, r Rect) {
+	if len(c.views) >= maxContainers && c.views[id].used == 0 {
+		evictOldest(c.views, c.frame, func(v viewState) int { return v.used })
+	}
+	c.views[id] = viewState{r, c.frame}
+}
+
+// skipView handles a view of a fixed size at r that is out of sight, with
+// native views: placeView would only drop it and what is in it, so there is
+// no need to build it. It returns what the user did to it, and whether it
+// was skipped. A view that can be dragged is never skipped.
+func (c *Context) skipView(id ID, r Rect, v *View) (Result, bool) {
+	if !c.Widgets.Has(WidgetView) || v.Drag != DragNone || checkClipRect(r, c.GetClipRect()) != clipAll {
+		return 0, false
+	}
+	res, _ := c.viewInput(id, v)
+	c.rememberView(id, r)
+	return res, true
+}
+
 // placeView ends a view, putting it at r. If that is not where it began, its
 // content moves with it.
 func (c *Context) placeView(r Rect) {
@@ -316,10 +337,7 @@ func (c *Context) placeView(r Rect) {
 	c.viewStack = c.viewStack[:len(c.viewStack)-1]
 	c.popLayout()
 
-	if len(c.views) >= maxContainers && c.views[s.id].used == 0 {
-		evictOldest(c.views, c.frame, func(v viewState) int { return v.used })
-	}
-	c.views[s.id] = viewState{r, c.frame}
+	c.rememberView(s.id, r)
 
 	if c.Widgets.Has(WidgetView) {
 		if len(c.commandList) == s.command+1 && checkClipRect(r, c.GetClipRect()) == clipAll {

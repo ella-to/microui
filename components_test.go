@@ -362,3 +362,79 @@ func TestDatePicker(t *testing.T) {
 		t.Errorf("%v allocations per frame", n)
 	}
 }
+
+// BenchmarkListRowsOffscreen is a list of 1000 rows drawn without Rows, so
+// nearly all of them are out of sight.
+func BenchmarkListRowsOffscreen(b *testing.B) {
+	c := viewCtx()
+	b.ReportAllocs()
+	for b.Loop() {
+		screen(c, func() {
+			c.LayoutRow([]int{-1}, 40)
+			for i := range 1000 {
+				c.PushID(i)
+				c.ListRow("Row", "detail", 0, true)
+				c.PopID()
+			}
+		})
+	}
+}
+
+// BenchmarkChoicesOffscreen is 300 switches, checkboxes and radio buttons,
+// nearly all of them out of sight.
+func BenchmarkChoicesOffscreen(b *testing.B) {
+	c := viewCtx()
+	var on [300]bool
+	choice := 0
+	b.ReportAllocs()
+	for b.Loop() {
+		screen(c, func() {
+			c.LayoutRow([]int{-1}, 40)
+			for i := range 100 {
+				c.Switch("Switch", &on[i])
+				c.Checkbox("Box", &on[100+i])
+				c.PushID(i)
+				c.Radio("Radio", &choice, i)
+				c.PopID()
+			}
+		})
+	}
+}
+
+// TestOffscreenStillResponds presses controls in the frame they are out of
+// sight, as when a tap arrives just as they scroll away.
+func TestOffscreenStillResponds(t *testing.T) {
+	c := viewCtx()
+	var on, box bool
+	choice := 0
+	ids := map[string]ID{}
+	ui := func(gap int) func() {
+		return func() {
+			c.LayoutRow([]int{-1}, gap)
+			c.LayoutNext()
+			c.LayoutRow([]int{-1}, 40)
+			c.Switch("Switch", &on)
+			ids["switch"] = c.LastID()
+			c.Checkbox("Box", &box)
+			ids["box"] = c.LastID()
+			c.Radio("One", &choice, 1)
+			ids["radio"] = c.LastID()
+			if c.ListRow("Row", "", 0, false).Submitted() {
+				ids["pressed"] = 1
+			}
+			ids["row"] = c.LastID()
+		}
+	}
+	screen(c, ui(0))
+	screen(c, ui(0)) // IDs settle after the first frame
+	for _, name := range []string{"switch", "box", "radio", "row"} {
+		c.InputAction(ids[name])
+	}
+	screen(c, ui(5000)) // all far below the screen now
+	if !on || !box || choice != 1 || ids["pressed"] != 1 {
+		t.Fatalf("pressed out of sight: switch %v, checkbox %v, radio %d, row %v", on, box, choice, ids["pressed"] == 1)
+	}
+	if w := widgetOfKind(c, WidgetView); w != nil {
+		t.Fatalf("a view out of sight was drawn: %+v", w.Rect)
+	}
+}

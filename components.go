@@ -25,7 +25,11 @@ func (c *Context) part(id ID, name string, r Rect, v View) {
 func (c *Context) Switch(label string, on *bool) Result {
 	id, r := c.idFromPtr(unsafe.Pointer(on)), c.LayoutNext()
 	st := c.Style
-	res := c.toggle(id, r, label, RoleSwitch, on)
+	res, skipped := c.toggle(id, r, label, RoleSwitch, on)
+	if skipped {
+		c.lastID = id
+		return res
+	}
 
 	h := max(r.H*6/10, 1)
 	w := max(h*9/5, 4)
@@ -49,15 +53,20 @@ func (c *Context) Switch(label string, on *bool) Result {
 }
 
 // toggle begins a control of any kind that is on or off, and handles its
-// being pressed.
-func (c *Context) toggle(id ID, r Rect, label string, role Role, on *bool) (res Result) {
+// being pressed. If it is out of sight it is not begun, and it reports that
+// it was skipped.
+func (c *Context) toggle(id ID, r Rect, label string, role Role, on *bool) (res Result, skipped bool) {
 	v := View{Pressable: true, Padding: -1, Role: role, Selected: *on, Label: label}
-	if c.beginView(id, r, &v).Submitted() {
+	in, skipped := c.skipView(id, r, &v)
+	if !skipped {
+		in = c.beginView(id, r, &v)
+	}
+	if in.Submitted() {
 		*on = !*on
 		res = ResChange
 		c.RequestFrame()
 	}
-	return res
+	return res, skipped
 }
 
 // drawInk draws text at the left of r, with no padding.
@@ -69,7 +78,11 @@ func (c *Context) drawInk(s string, r Rect) {
 // viewCheckbox is a Checkbox made of views.
 func (c *Context) viewCheckbox(id ID, r Rect, label string, on *bool) Result {
 	st := c.Style
-	res := c.toggle(id, r, label, RoleCheckbox, on)
+	res, skipped := c.toggle(id, r, label, RoleCheckbox, on)
+	if skipped {
+		c.lastID = id
+		return res
+	}
 	size := max(st.IconSize, 1)
 	box := Rect{X: r.X, Y: r.Y + (r.H-size)/2, W: size, H: size}
 	v := View{Radius: size / 4, Motion: Motion{Change: true, Duration: quick}, Fill: st.Colors[ColorBaseFocus]}
@@ -97,11 +110,15 @@ func (c *Context) Radio[T comparable](label string, choice *T, value T) Result {
 	st := c.Style
 	on := *choice == value
 	was := on
-	c.toggle(id, r, label, RoleCheckbox, &on)
+	_, skipped := c.toggle(id, r, label, RoleCheckbox, &on)
 	res := Result(0)
 	if on && !was {
 		*choice = value
 		res = ResChange
+	}
+	if skipped {
+		c.lastID = id
+		return res
 	}
 	on = *choice == value
 	if c.Widgets.Has(WidgetView) {
@@ -267,6 +284,10 @@ func (c *Context) ListRow(title, detail string, icon Icon, leads bool) Result {
 	st := c.Style
 	// Without a label of its own, it is called what is written in it.
 	v := View{Fill: st.Colors[ColorBase], Radius: st.Radius, Pressable: true, Padding: -1, Role: RoleButton}
+	if res, skipped := c.skipView(id, r, &v); skipped {
+		c.lastID = id
+		return res
+	}
 	res := c.beginView(id, r, &v)
 
 	size := max(st.IconSize, 1)
