@@ -4,6 +4,12 @@ A list of performance work found by profiling and reading microui at commit
 `2a1f866` (v0.5.1). Nothing here has been implemented. Each item is written so
 that someone who has not seen the investigation can pick it up.
 
+## Status
+
+| Item | Result | Before | After |
+|---|---|---|---|
+| C1 | Done | `TextLong` 48.6 µs, `Frame` 6.13 µs | 3.72 µs (−92%), 3.90 µs (−36%) |
+
 ## Read this first
 
 **The Go side is already fast.** A whole frame of a busy UI builds in 6 µs, an

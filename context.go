@@ -189,6 +189,7 @@ type Context struct {
 	opens     map[ID]*bool // Selects whose menus are
 	cuts      map[textKey]string
 	sizes     map[sizeKey]Vec2
+	wraps     [2]map[wrapKey][]wrapRow // where text breaks, in two generations
 
 	textLines []textLine // scratch for wrapText
 

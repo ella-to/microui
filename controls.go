@@ -140,14 +140,16 @@ func (c *Context) Text(text string) {
 	if ls := c.Style.LineSpacing; ls != 0 {
 		c.Style.Spacing = max(ls, 0)
 	}
-	for {
-		nl := strings.IndexByte(text, '\n')
-		if nl < 0 {
-			c.wrapLine(font, text, color, spaceW, th, cr)
-			break
+	// Every row takes its place in the layout, but only those in sight are
+	// drawn, and where the rows break is worked out once for a given text.
+	r := c.LayoutNext()
+	for i, row := range c.wrapRows(font, text, r.W, spaceW) {
+		if i > 0 {
+			r = c.LayoutNext()
 		}
-		c.wrapLine(font, text[:nl], color, spaceW, th, cr)
-		text = text[nl+1:]
+		if row.end > row.start && r.Y <= cr.Y+cr.H && r.Y+th >= cr.Y && r.X <= cr.X+cr.W {
+			c.drawTextClipped(font, text[row.start:row.end], Vec2{X: r.X, Y: r.Y}, int(row.w), th, color, cr)
+		}
 	}
 	// what follows the paragraph is a full Spacing away again
 	c.getLayout().nextRow += spacing - c.Style.Spacing
@@ -155,40 +157,83 @@ func (c *Context) Text(text string) {
 	c.LayoutEndColumn()
 }
 
-// wrapLine lays out one newline-free line, breaking at spaces so each row fits
-// the column width. A single word wider than the column gets its own row.
-func (c *Context) wrapLine(font Font, line string, color Color, spaceW, th int, cr Rect) {
-	r := c.LayoutNext()
-	if len(line) == 0 {
-		return
+// wrapRow is a row of wrapped text: text[start:end], w wide. A row with
+// nothing on it, for an empty line, has start == end.
+type wrapRow struct{ start, end, w int32 }
+
+// wrapKey is what where text breaks depends on.
+type wrapKey struct {
+	textKey
+	space int
+}
+
+// maxWraps is how many texts a generation of the wrap cache holds.
+const maxWraps = 512
+
+// wrapRows returns the rows text takes when wrapped to width: a row for each
+// line, and more where a line is broken at spaces to fit. A single word wider
+// than width gets a row of its own.
+func (c *Context) wrapRows(font Font, text string, width, spaceW int) []wrapRow {
+	key := wrapKey{textKey{text, width, font, c.textScale}, spaceW}
+	if rows, ok := c.wraps[0][key]; ok {
+		return rows
 	}
-	start, end, w := 0, 0, 0 // current row is line[start:end], w wide
-	p := 0
-	for {
-		// find the next word line[p:q]
-		q := p
-		for q < len(line) && line[q] != ' ' {
-			q++
+	rows, ok := c.wraps[1][key]
+	if !ok {
+		rows = c.breakRows(font, text, width, spaceW)
+	}
+	if c.wraps[0] == nil {
+		c.wraps = [2]map[wrapKey][]wrapRow{{}, {}}
+	}
+	if len(c.wraps[0]) >= maxWraps {
+		// Two generations: text still in use is copied back as it is asked
+		// for, so a full cache never makes a frame wrap everything again.
+		c.wraps[0], c.wraps[1] = c.wraps[1], c.wraps[0]
+		clear(c.wraps[0])
+	}
+	c.wraps[0][key] = rows
+	return rows
+}
+
+// breakRows works out where text breaks, for wrapRows.
+func (c *Context) breakRows(font Font, text string, width, spaceW int) []wrapRow {
+	var rows []wrapRow
+	for off := 0; ; {
+		line := text[off:]
+		nl := strings.IndexByte(line, '\n')
+		if nl >= 0 {
+			line = line[:nl]
 		}
-		ww := c.TextWidth(font, line[p:q])
-		if end > start && w+ww > r.W {
-			// the word does not fit: flush the row and start a new one at it
-			if r.Y <= cr.Y+cr.H && r.Y+th >= cr.Y && r.X <= cr.X+cr.W {
-				c.drawTextClipped(font, line[start:end], Vec2{X: r.X, Y: r.Y}, w-spaceW, th, color, cr)
+		rows = append(rows, wrapRow{})
+		start, end, w := 0, 0, 0 // current row is line[start:end], w wide
+		for p := 0; len(line) > 0; {
+			// find the next word line[p:q]
+			q := p
+			for q < len(line) && line[q] != ' ' {
+				q++
 			}
-			r = c.LayoutNext()
-			start, w = p, 0
+			ww := c.TextWidth(font, line[p:q])
+			if end > start && w+ww > width {
+				// the word does not fit: end the row and start a new one at it
+				rows[len(rows)-1] = wrapRow{int32(off + start), int32(off + end), int32(w - spaceW)}
+				rows = append(rows, wrapRow{})
+				start, w = p, 0
+			}
+			w += ww
+			end = q
+			if q >= len(line) {
+				break
+			}
+			w += spaceW
+			p = q + 1
 		}
-		w += ww
-		end = q
-		if q >= len(line) {
-			break
+		if end > start {
+			rows[len(rows)-1] = wrapRow{int32(off + start), int32(off + end), int32(w)}
 		}
-		w += spaceW
-		p = q + 1
-	}
-	if end > start && r.Y <= cr.Y+cr.H && r.Y+th >= cr.Y && r.X <= cr.X+cr.W {
-		c.drawTextClipped(font, line[start:end], Vec2{X: r.X, Y: r.Y}, w, th, color, cr)
+		if nl < 0 {
+			return rows
+		}
+		off += nl + 1
 	}
 }
 
