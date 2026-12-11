@@ -312,7 +312,7 @@ func (c *Context) viewHeight() int {
 // rememberView records where the view id is this frame.
 func (c *Context) rememberView(id ID, r Rect) {
 	if len(c.views) >= maxContainers && c.views[id].used == 0 {
-		evictOldest(c.views, c.frame, func(v viewState) int { return v.used })
+		evictOldest(c.views, c.frame, func(v viewState) int { return v.used }, &c.ages)
 	}
 	c.views[id] = viewState{r, c.frame}
 }
@@ -382,7 +382,7 @@ func (c *Context) Tween(key string, target float64, d time.Duration) float64 {
 	tw, ok := c.tweens[id]
 	if !ok {
 		if len(c.tweens) >= maxContainers {
-			evictOldest(c.tweens, c.frame, func(t tween) int { return t.used })
+			evictOldest(c.tweens, c.frame, func(t tween) int { return t.used }, &c.ages)
 		}
 		tw = tween{from: target, to: target}
 	}

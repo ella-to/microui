@@ -20,6 +20,7 @@ that someone who has not seen the investigation can pick it up.
 | S1, extra | Done | `Idle` 8.00 µs, `Scroll` 19.4 µs, `Appear` 10.8 µs | 6.75 µs (−16%), 17.8 µs (−8%), 9.48 µs (−12%): compare a whole node before field by field |
 | S1, step 3 | Done | `Idle` 6.75 µs, `Scroll` 17.8 µs, `Appear` 9.48 µs, `Views` 7.45 µs | 5.37 µs (−20%), 16.1 µs (−9%), 7.98 µs (−16%), 6.24 µs (−16%) |
 | S2 | Done, differently | `NativeText` 9.62 µs | 6.15 µs (−36%); new strings every frame: −19%. The width cannot ride in the command without changing public `Command` values, so the second lookup was made cheap instead |
+| X1 | Done | `ScrollNewRows` 12.4 µs | 7.68 µs (−38%) |
 
 ## Read this first
 

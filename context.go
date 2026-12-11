@@ -2,6 +2,7 @@ package microui
 
 import (
 	"reflect"
+	"slices"
 	"time"
 	"unsafe"
 )
@@ -188,8 +189,9 @@ type Context struct {
 	tweens    map[ID]tween
 	opens     map[ID]*bool // Selects whose menus are
 	cuts      map[textKey]string
+	ages      []int // scratch for evictOldest
 	sizes     map[sizeKey]Vec2
-	sizesAt   map[sizeAt]sizeEntry // the same, by where the text is
+	sizesAt   map[sizeAt]sizeEntry     // the same, by where the text is
 	wraps     [2]map[wrapKey][]wrapRow // where text breaks, in two generations
 
 	textLines []textLine // scratch for wrapText
@@ -595,7 +597,7 @@ func (c *Context) getContainer(id ID, opt Option) *Container {
 		return nil
 	}
 	if len(c.containers) >= maxContainers {
-		evictOldest(c.containers, c.frame, func(cnt *Container) int { return cnt.used })
+		evictOldest(c.containers, c.frame, func(cnt *Container) int { return cnt.used }, &c.ages)
 	}
 	cnt := &Container{Open: true, head: -1, tail: -1, used: c.frame}
 	c.containers[id] = cnt
@@ -616,9 +618,28 @@ func (c *Context) BringToFront(cnt *Container) {
 	cnt.ZIndex = c.lastZIndex
 }
 
-// evictOldest forgets the entry of m that has gone unused for longest, unless
-// it is in use this frame.
-func evictOldest[V any](m map[ID]V, frame int, used func(V) int) {
+// evictOldest makes room in m, which is full. It forgets the half of it
+// that has gone unused for longest, in one pass, so that a frame that adds
+// many new entries does not look through m for each. Entries in use this
+// frame stay. If that frees nothing, it forgets the one unused for longest.
+// ages is scratch space.
+func evictOldest[V any](m map[ID]V, frame int, used func(V) int, ages *[]int) {
+	a := (*ages)[:0]
+	for _, v := range m {
+		a = append(a, used(v))
+	}
+	*ages = a
+	slices.Sort(a)
+	cut := min(a[len(a)/2], frame)
+	n := len(m)
+	for id, v := range m {
+		if used(v) < cut {
+			delete(m, id)
+		}
+	}
+	if len(m) < n {
+		return
+	}
 	var oldest ID
 	found := false
 	for id, v := range m {

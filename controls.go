@@ -622,7 +622,7 @@ func (c *Context) header(label string, istreenode bool, opt Option) Result {
 
 	if active {
 		if len(c.treenodes) >= maxTreenodes {
-			evictOldest(c.treenodes, c.frame, func(used int) int { return used })
+			evictOldest(c.treenodes, c.frame, func(used int) int { return used }, &c.ages)
 		}
 		c.treenodes[id] = c.frame
 	} else {

@@ -269,3 +269,35 @@ func TestTween(t *testing.T) {
 		t.Errorf("%v allocations per frame", n)
 	}
 }
+
+// TestEvictOldest fills a map past its limit, a frame at a time, and checks
+// that it stays bounded and keeps what is in use.
+func TestEvictOldest(t *testing.T) {
+	m := map[ID]int{}
+	var ages []int
+	for frame := 1; frame <= 5000; frame++ {
+		for k := range 3 { // three new entries a frame, all in use
+			if len(m) >= 512 {
+				evictOldest(m, frame, func(u int) int { return u }, &ages)
+			}
+			m[ID(frame*3+k)] = frame
+		}
+		if len(m) > 512 {
+			t.Fatalf("frame %d: %d entries", frame, len(m))
+		}
+		for k := range 3 {
+			if m[ID(frame*3+k)] != frame {
+				t.Fatalf("frame %d: an entry in use was forgotten", frame)
+			}
+		}
+	}
+	// When all are in use this frame, none goes.
+	for id := range m {
+		m[id] = 9999
+	}
+	n := len(m)
+	evictOldest(m, 9999, func(u int) int { return u }, &ages)
+	if len(m) != n {
+		t.Fatalf("entries in use were forgotten: %d of %d left", len(m), n)
+	}
+}

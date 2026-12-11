@@ -465,3 +465,22 @@ func BenchmarkVisibleControls(b *testing.B) {
 		})
 	}
 }
+
+// BenchmarkScrollNewRows scrolls a list by a row a frame, so that a row never
+// seen before appears in every frame, as when flinging through a long list.
+func BenchmarkScrollNewRows(b *testing.B) {
+	c := viewCtx()
+	frame := 0
+	b.ReportAllocs()
+	for b.Loop() {
+		screen(c, func() {
+			c.GetCurrentContainer().Scroll.Y = frame * 50 % 4_000_000
+			for i := range c.Rows(100_000, 40) {
+				c.PushID(i)
+				c.ListRow("Row", "", 0, true)
+				c.PopID()
+			}
+		})
+		frame++
+	}
+}
