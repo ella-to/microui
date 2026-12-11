@@ -1189,7 +1189,7 @@ final class Views {
                                 }
                                 setImageBitmap(b);
                                 if (late) {
-                                    setAlpha(0);
+                                    setAlpha(0f); // a whole 0 would be the picture's, not the view's
                                     animate().alpha(1).setDuration(200);
                                 }
                             });
