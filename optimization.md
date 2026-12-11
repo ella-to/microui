@@ -37,6 +37,10 @@ that someone who has not seen the investigation can pick it up.
 | A3 | **NO** | Draw time: long list 175 ms, chat 76 ms | 163 ms, 80 ms: within the noise |
 | A2 | **NO** | Flipping switches: 39 ms of frame work; long list 488 ms | 36 ms, 495 ms: within the noise |
 | H1 | **NO** | Flinging the long list, all of Go and the host's work averages about 1 ms of a 16.7 ms frame on the emulator | View creation is part of that: too little to win back with a pool |
+| I1 | **NO** | iOS simulator, time applying batches: long list 1360 ms, switches 39.0 ms, chat 243 ms | 1320 ms, 38.4 ms, 249 ms: within the noise |
+| I2 | **NO** | Long list 1482 ms, switches 37.0 ms, chat 254 ms | 1477 ms, 36.3 ms, 247 ms: within the noise |
+| W6 | **NO** | Knowing whether a frame looked at the mouse would need a new public method | |
+| X3 | Done | Converting five strings to UTF-16: 342 ns, 432 B | 201 ns (−41%), 258 B (−40%); text on the emulator is laid out exactly as before |
 
 ## Read this first
 

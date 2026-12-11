@@ -57,10 +57,13 @@ func New() host.Host { return androidHost{} }
 
 // chars returns s as Java's UTF-16, for C to read during a call.
 func chars(s string) (*C.uint16_t, C.int) {
-	u := utf16.Encode([]rune(s))
+	// Straight from the string, without first making a slice of runes.
+	u := make([]uint16, 0, max(len(s), 1))
+	for _, r := range s {
+		u = utf16.AppendRune(u, r)
+	}
 	if len(u) == 0 {
-		u = make([]uint16, 1)
-		return (*C.uint16_t)(unsafe.Pointer(&u[0])), 0
+		return (*C.uint16_t)(unsafe.Pointer(&u[:1][0])), 0
 	}
 	return (*C.uint16_t)(unsafe.Pointer(&u[0])), C.int(len(u))
 }
