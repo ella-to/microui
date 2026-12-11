@@ -11,6 +11,9 @@ that someone who has not seen the investigation can pick it up.
 | C1 | Done | `TextLong` 48.6 µs, `Frame` 6.13 µs | 3.72 µs (−92%), 3.90 µs (−36%) |
 | C2, part 1 | Done | `ListRowsOffscreen` 116 µs, `ChoicesOffscreen` 74.6 µs | 44.2 µs (−62%), 20.6 µs (−72%) |
 | C2, part 2 | Done | `VisibleControls` 5.52 µs | 4.93 µs (−11%) |
+| C3, benchmark | Fixed | `BenchmarkChat` measured the test's own `Text` call | |
+| C3, step 1 | Done | `MeasureText` 28.4 µs, `Chat` 42.4 µs | 18.8 µs (−34%), 33.6 µs (−21%) |
+| C3, step 2 | **NO** | New `Rows` for rows of differing heights would change the public API | |
 
 ## Read this first
 

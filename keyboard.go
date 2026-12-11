@@ -1,5 +1,7 @@
 package microui
 
+import "unsafe"
+
 // This file is about what is visible: the parts of the surface that the
 // on-screen keyboard and rounded corners leave, where things are on it, and
 // how the user likes it to look.
@@ -109,16 +111,45 @@ func (c *Context) MeasureText(s string, width int) Vec2 {
 	if st.LineSpacing != 0 {
 		gap = max(st.LineSpacing, 0)
 	}
+	// The same string is usually asked about frame after frame, so it is
+	// looked for first by where it is, without reading it. The text and font
+	// are checked even so: comparing a string with itself is quick.
+	at := sizeAt{unsafe.StringData(s), len(s), width, gap, c.textScale}
+	if e, ok := c.sizesAt[at]; ok && e.text == s && e.font == font {
+		return e.size
+	}
 	key := sizeKey{textKey{s, width, font, c.textScale}, gap}
-	if size, ok := c.sizes[key]; ok {
-		return size
+	size, ok := c.sizes[key]
+	if !ok {
+		size = c.measureText(s, width, gap)
 	}
 	if c.sizes == nil || len(c.sizes) >= 4096 {
 		c.sizes = map[sizeKey]Vec2{}
 	}
-	size := c.measureText(s, width, gap)
+	if c.sizesAt == nil || len(c.sizesAt) >= 4096 {
+		c.sizesAt = map[sizeAt]sizeEntry{}
+	}
 	c.sizes[key] = size
+	c.sizesAt[at] = sizeEntry{s, font, size}
 	return size
+}
+
+// sizeAt is where a string MeasureText was asked about is, and what else its
+// size depends on but the font.
+type sizeAt struct {
+	text  *byte
+	n     int
+	width int
+	gap   int
+	scale float64
+}
+
+// sizeEntry is a size MeasureText found. Holding the text keeps its memory
+// from being reused for another string.
+type sizeEntry struct {
+	text string
+	font Font
+	size Vec2
 }
 
 // textKey is what how text is laid out depends on.
