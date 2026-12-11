@@ -49,7 +49,7 @@ globalThis.microuiHost = function () {
 .mui-m { user-select: none; -webkit-user-drag: none; pointer-events: none; }
 .mui-p { cursor: pointer; }
 .mui-p:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
-.mui-p:active:not(:has(.mui-b:active, .mui-p:active)) { opacity: .7; }
+.mui-p:active:not(.mui-moving, :has(.mui-b:active, .mui-p:active, .mui-moving)) { opacity: .7; }
 .mui-f { display: block; resize: none; -webkit-user-select: text; user-select: text; }
 .mui-f.themed { -webkit-appearance: none; appearance: none; outline: none;
   border: 0 solid var(--border); background: var(--fill); color: var(--ink);
@@ -467,11 +467,12 @@ globalThis.microuiHost = function () {
     const lift = (ev) => {
       const p = el.parentElement.getBoundingClientRect();
       last = { x: ev.clientX, y: ev.clientY };
-      start.grabX = last.x - p.left - el.offsetLeft;
-      start.grabY = last.y - p.top - el.offsetTop;
+      start.grabX = start.x - p.left - el.offsetLeft;
+      start.grabY = start.y - p.top - el.offsetTop;
       swallow = true;
       lifted = mine_ = { follow };
       for (const e of above()) e.style.zIndex = 1000;
+      el.classList.add("mui-moving"); // rather than being pressed
       el.style.transition = "box-shadow .15s";
       el.style.boxShadow = "0 8px 24px rgba(0, 0, 0, .4)";
       el.setPointerCapture(ev.pointerId);
@@ -500,12 +501,14 @@ globalThis.microuiHost = function () {
       swallow = false;
       if (!ev.isPrimary || ev.button > 0 || ev.target.closest(".mui-f, .mui-r")) return;
       start = { x: ev.clientX, y: ev.clientY, t: ev.timeStamp, base: poseOf(v).x };
+      // On the window, as a quick flick may leave the view before it is known
+      // to be one. What is inside comes first, and takes what it wants.
+      for (const [type, f] of watched) window.addEventListener(type, f, true);
       const r = el.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top;
       start.edges = v.swipe & 16 ? (x < 28 ? 2 : x > r.width - 28 ? 1 : 0) | (y < 28 ? 8 : y > r.height - 28 ? 4 : 0) : 15;
-      if (v.state & DRAGGABLE && mine(ev)) {
+      if (v.state & DRAGGABLE) {
         start.grip = v.touch?.handle > 0 && x > r.width - v.touch.handle;
         start.lift = start.grip || ev.pointerType === "mouse"; // as soon as it moves
-        if (start.grip) ev.stopPropagation();
         if (!start.lift) held = setTimeout(() => lift(ev), 350);
       } else if (v.state & LONG_PRESS) {
         held = setTimeout(() => {
@@ -536,20 +539,21 @@ globalThis.microuiHost = function () {
       return start.dir & 3 ? [start.dir === RIGHTWARD ? Math.max(dx, 0) : Math.min(dx, 0), 0]
         : [0, start.dir === DOWNWARD ? Math.max(dy, 0) : Math.min(dy, 0)];
     };
-    el.addEventListener("pointermove", (ev) => {
+    const move = (ev) => {
       if (mine_) {
         last = { x: ev.clientX, y: ev.clientY };
         follow();
         report(2);
-        ev.stopPropagation();
+        ev.taken = true;
         return;
       }
+      if (ev.taken) { clearTimeout(held); start = null; }
       if (!start) return;
       const dx = ev.clientX - start.x, dy = ev.clientY - start.y;
       if (!swiping) {
         if (Math.hypot(dx, dy) < (start.lift ? 4 : 8)) return;
         clearTimeout(held);
-        if (start.lift) { lift(ev); return; }
+        if (start.lift) { lift(ev); ev.taken = true; return; }
         const dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? RIGHTWARD : LEFTWARD) : (dy > 0 ? DOWNWARD : UPWARD);
         // One that is aside can also be swiped back.
         const back = reveals() ? (start.base < 0 ? RIGHTWARD : start.base > 0 ? LEFTWARD : 0) : 0;
@@ -557,6 +561,7 @@ globalThis.microuiHost = function () {
         swiping = swallow = true;
         start.dir = dir;
         el.setPointerCapture(ev.pointerId);
+        el.classList.add("mui-moving");
         el.style.transition = "none";
         if (reveals()) {
           start.side = Math.sign(start.base) || (dir === RIGHTWARD ? 1 : -1);
@@ -573,15 +578,16 @@ globalThis.microuiHost = function () {
           send(PULL, v.slot, armed ? 3 : 4);
         }
       }
-      ev.stopPropagation();
-    });
+      ev.taken = true;
+    };
     const end = (ev) => {
+      for (const [type, f] of watched) window.removeEventListener(type, f, true);
       clearTimeout(held);
       const up = ev.type === "pointerup";
       if (mine_) {
         last = { x: ev.clientX || last.x, y: ev.clientY || last.y };
         drop(up ? 3 : 4);
-        ev.stopPropagation();
+        ev.taken = true;
       } else if (swiping) {
         const [x, y] = offset(ev), far = Math.abs(x || y), ms = Math.max(ev.timeStamp - start.t, 1);
         const size = start.dir & 3 ? el.clientWidth : el.clientHeight;
@@ -601,13 +607,13 @@ globalThis.microuiHost = function () {
           if (v.motion) setMotion(v); else el.style.transition = "";
           el.animate([{ transform: from }, { transform: transform(v) || "none" }], { duration: 220, easing: curves[0] });
         }
-        ev.stopPropagation();
+        ev.taken = true;
       }
       start = null;
       swiping = false;
+      el.classList.remove("mui-moving");
     };
-    el.addEventListener("pointerup", end);
-    el.addEventListener("pointercancel", end);
+    const watched = [["pointermove", move], ["pointerup", end], ["pointercancel", end]];
   }
 
   // ---- batches ------------------------------------------------------------
@@ -820,7 +826,7 @@ globalThis.microuiHost = function () {
       for (const t of types.split(" ")) target.addEventListener(t, f, { signal: off.signal, passive: true });
     };
     const pointer = (kind) => (ev) => {
-      if (!ev.isPrimary || (kind !== MOVE && ev.button > 0)) return;
+      if (!ev.isPrimary || ev.taken || (kind !== MOVE && ev.button > 0)) return;
       // Native buttons and fields handle presses themselves.
       if (kind === DOWN && ev.target.closest?.(".mui-b, .mui-f, .mui-p, .mui-r")) return;
       const o = root.getBoundingClientRect();
