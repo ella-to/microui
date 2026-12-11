@@ -19,6 +19,10 @@ func init() {
 	// UIKit must run on the process's first thread. Goroutine 1 starts there;
 	// this keeps it there.
 	runtime.LockOSThread()
+
+	var name [64]C.char
+	east := C.muiTimeZone(&name[0], C.int(len(name)))
+	host.SetTimeZone(C.GoString(&name[0]), int(east))
 }
 
 type iosHost struct{}

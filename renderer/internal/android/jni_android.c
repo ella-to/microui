@@ -18,7 +18,7 @@ jint JNI_OnLoad(JavaVM *v, void *reserved) {
 
 // ---- Java to Go -----------------------------------------------------------------
 
-JNIEXPORT void JNICALL Java_to_ella_microui_Host_nativeStart(JNIEnv *env, jclass cls) {
+JNIEXPORT void JNICALL Java_to_ella_microui_Host_nativeStart(JNIEnv *env, jclass cls, jstring zone, jint east) {
   if (!host) {
     host = (*env)->NewGlobalRef(env, cls);
     mApply = (*env)->GetStaticMethodID(env, cls, "apply", "(Ljava/nio/ByteBuffer;)V");
@@ -31,7 +31,9 @@ JNIEXPORT void JNICALL Java_to_ella_microui_Host_nativeStart(JNIEnv *env, jclass
     mSetClipboard = (*env)->GetStaticMethodID(env, cls, "setClipboard", "(Ljava/lang/String;)V");
     mStop = (*env)->GetStaticMethodID(env, cls, "stop", "()V");
   }
-  muiGoStart();
+  const jchar *name = (*env)->GetStringChars(env, zone, NULL);
+  muiGoStart((uint16_t *)name, name ? (*env)->GetStringLength(env, zone) : 0, east);
+  if (name) (*env)->ReleaseStringChars(env, zone, name);
 }
 
 JNIEXPORT void JNICALL Java_to_ella_microui_Host_nativeEvent(JNIEnv *env, jclass cls, jint kind, jint slot, jfloat a,

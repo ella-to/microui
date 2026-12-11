@@ -39,6 +39,7 @@ import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -82,7 +83,7 @@ final class Host {
 
     private Host() {}
 
-    static native void nativeStart();
+    static native void nativeStart(String timeZone, int secondsEast);
 
     static native void nativeEvent(
             int kind, int slot, float a, float b, float c, float d, float e, float f);
@@ -133,7 +134,8 @@ final class Host {
             Keyboard.follow(surface);
         }
         appearance();
-        nativeStart();
+        TimeZone zone = TimeZone.getDefault();
+        nativeStart(zone.getID(), zone.getOffset(System.currentTimeMillis()) / 1000);
         requestFrame();
     }
 

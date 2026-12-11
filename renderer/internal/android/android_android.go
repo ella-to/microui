@@ -43,9 +43,9 @@ func (logcat) Write(p []byte) (int, error) {
 // app is shared between main's goroutine, in Run, and the UI thread.
 var app struct {
 	sync.Mutex
-	running  bool         // main is
-	handler  host.Handler // set during Run
-	stop     chan struct{}
+	running bool         // main is
+	handler host.Handler // set during Run
+	stop    chan struct{}
 	// the latest of each, until a handler has seen it
 	viewport, appearance, corners *host.Event
 }
@@ -143,12 +143,13 @@ func current() host.Handler {
 // activity and be given a new one.
 //
 //export muiGoStart
-func muiGoStart() {
+func muiGoStart(zone *C.uint16_t, n, east C.int) {
 	app.Lock()
 	defer app.Unlock()
 	if app.running {
 		return
 	}
+	host.SetTimeZone(string(utf16.Decode(unsafe.Slice((*uint16)(unsafe.Pointer(zone)), int(n)))), int(east))
 	app.running = true
 	go func() {
 		main := mainMain // the linker only knows its address later

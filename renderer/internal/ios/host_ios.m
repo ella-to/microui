@@ -940,7 +940,7 @@ static void keepingCaret(UIView<UITextInput> *v, void (^change)(void)) {
 }
 - (void)layoutSubviews {
   [super layoutSubviews];
-  CGSize s = [self.picker sizeThatFits:self.bounds.size];
+  CGSize s = [self.picker systemLayoutSizeFittingSize:UILayoutFittingCompressedSize];
   self.picker.frame = CGRectMake(look.themed ? MAX(look.pad - 4, 0) : 0, (self.bounds.size.height - s.height) / 2, s.width, s.height);
 }
 @end
@@ -1356,6 +1356,12 @@ double muiTextWidth(int32_t font, const char *s, int n) {
 }
 
 void muiSetClipboard(const char *s, int n) { UIPasteboard.generalPasteboard.string = string(s, n); }
+
+int muiTimeZone(char *name, int size) {
+  NSTimeZone *z = NSTimeZone.localTimeZone;
+  if (![z.name getCString:name maxLength:size encoding:NSUTF8StringEncoding]) *name = 0;
+  return (int)z.secondsFromGMT;
+}
 
 // ---- frames ------------------------------------------------------------------
 
