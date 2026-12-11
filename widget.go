@@ -176,6 +176,9 @@ type widgetEdit struct {
 func (c *Context) InputWidgetScroll(id ID, x, y int) {
 	if cnt := c.containers[id]; cnt != nil {
 		cnt.Scroll = Vec2{X: x, Y: y}
+		if c.swipe.open {
+			c.swipe = swipeState{} // scrolling puts it back
+		}
 	}
 }
 

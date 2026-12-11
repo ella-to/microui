@@ -228,6 +228,7 @@ const (
 	IconPause
 	IconSun
 	IconMoon
+	IconGrip
 	IconMax // the first of those NewIcon makes
 )
 

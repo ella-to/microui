@@ -45,6 +45,15 @@ type View struct {
 	// and goes back when let go of, unless that was far or fast enough: then
 	// BeginView's result is Swiped, and it stays put if it is drawn no more.
 	Swipe Swipe
+	// Reveal is how far it stays aside when swiped right and left a little,
+	// rather than all the way, to reveal what is behind it: see BeginSwipeRow.
+	Reveal [2]int
+	// Drag lets it be dragged about: see DragOver and DropOn, and Reorder.
+	// DragData is what it stands for, and DragHandle how much of its right
+	// side picks it up at once.
+	Drag       DragMode
+	DragData   any
+	DragHandle int
 	// Inert ignores the user, along with everything inside.
 	Inert bool
 
@@ -171,6 +180,12 @@ const ResLongPress Result = 1 << (resSwipe - 1)
 // LongPressed reports whether a view was held.
 func (r Result) LongPressed() bool { return r&ResLongPress != 0 }
 
+// ResDrag: a view is being dragged.
+const ResDrag Result = 1 << (resSwipe - 2)
+
+// Dragged reports whether a view is being dragged.
+func (r Result) Dragged() bool { return r&ResDrag != 0 }
+
 // Swiped reports whether a view was swiped in any of the given directions.
 func (r Result) Swiped(dirs Swipe) bool { return r&(Result(dirs)<<resSwipe) != 0 }
 
@@ -229,6 +244,9 @@ func (c *Context) EndView() {
 // beginView starts the view id at r, outside the layout.
 func (c *Context) beginView(id ID, r Rect, v *View) Result {
 	res, fill := c.viewInput(id, v)
+	if c.dragView(id, v) {
+		res |= ResDrag
+	}
 	s := viewScope{id: id, r: r, pad: v.Padding, view: *v, command: len(c.commandList), widget: len(c.widgets)}
 	if s.pad == 0 {
 		s.pad = c.Style.Padding

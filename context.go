@@ -160,7 +160,13 @@ type Context struct {
 	edits        []widgetEdit // text fields' new values
 	gestures     []viewGesture
 	slides       []widgetSlide
-	dates        map[int64]string // by day
+	swipe        swipeState
+
+	drag          drag
+	dragMoved     bool             // a row of a Reorder
+	dragFrom      Vec2             // where the mouse went down, if it may come to drag
+	dragCandidate ID               // this
+	dates         map[int64]string // by day
 
 	overlays     []overlay // open ones
 	overlayCount int       // how many there have been this frame
@@ -225,6 +231,7 @@ func (c *Context) Begin() {
 	c.frameAfter = 0
 	c.overlayCount, c.modal = 0, nil
 	c.backs = c.backs[:0]
+	c.moveDrawn()
 	c.scrollTarget = nil
 	c.hoverRoot = c.nextHoverRoot
 	c.nextHoverRoot = nil
@@ -276,6 +283,7 @@ func (c *Context) End() {
 	}
 
 	c.goBack()
+	c.endDragFrame()
 
 	// reset input state
 	c.keyPressed = 0
