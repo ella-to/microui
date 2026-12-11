@@ -27,6 +27,7 @@ type app struct {
 	status string
 
 	form form
+	anim animState
 
 	platform   bool           // use the platform's own look
 	opened     int            // last list row opened
@@ -75,6 +76,7 @@ func (a *app) ui(ctx *microui.Context) {
 	a.text(ctx)
 	a.buttons(ctx)
 	a.input(ctx)
+	a.animation(ctx)
 	a.layout(ctx)
 	a.list(ctx)
 }
@@ -221,6 +223,103 @@ func (a *app) input(ctx *microui.Context) {
 	ctx.TextField(&f.notes, microui.TextField{Multiline: true, Hint: "Notes"})
 	ctx.LayoutRow([]int{-1}, ctx.TextHeight(ctx.Style.Font))
 	ctx.LabelEx(strconv.Itoa(utf8.RuneCountInString(f.notes))+" characters", microui.OptAlignRight)
+}
+
+// animState is what the animation section shows.
+type animState struct {
+	shown, right, spun bool
+	rows               []string
+	next               int
+	note               string
+}
+
+func (a *app) animation(ctx *microui.Context) {
+	heading(ctx, sectionFont, "ANIMATION AND GESTURES")
+	s := &a.anim
+	accent := ctx.Style.Colors[microui.ColorButton]
+	surface := ctx.Style.Colors[microui.ColorBase]
+
+	// Appear and disappear.
+	ctx.LayoutRow([]int{microui.Fr(1), microui.Fr(1), microui.Fr(1)}, 0)
+	if ctx.Button("Show card").Submitted() {
+		s.shown = !s.shown
+	}
+	if ctx.Button("Move").Submitted() {
+		s.right = !s.right
+	}
+	if ctx.Button("Spin").Submitted() {
+		s.spun = !s.spun
+	}
+	if s.shown {
+		ctx.LayoutRow([]int{-1}, 1)
+		ctx.BeginView("card", microui.View{
+			Fill:   surface,
+			Radius: 16,
+			Shadow: 12,
+			Motion: microui.Motion{
+				Enter: microui.Fade | microui.Zoom,
+				Exit:  microui.Fade | microui.EdgeRight,
+				Curve: microui.Spring,
+			},
+		})
+		ctx.LayoutRow([]int{-1}, ctx.TextHeight(ctx.Style.Font))
+		ctx.Text("I am a view. I zoomed in, and I will slide away.")
+		ctx.EndView()
+	}
+
+	// Move and turn. The two boxes share a row; what animates is where they
+	// are, so nothing here counts time.
+	size := ctx.Style.Size.Y + 2*ctx.Style.Padding
+	ctx.LayoutRow([]int{-1}, size)
+	track := ctx.LayoutNext()
+	box := microui.Rect{X: track.X, Y: track.Y, W: size, H: size}
+	if s.right {
+		box.X = track.X + track.W - size
+	}
+	pose := microui.View{
+		Fill:   accent,
+		Radius: ctx.Style.Radius,
+		Motion: microui.Motion{Change: true, Duration: 500 * time.Millisecond, Curve: microui.Spring},
+	}
+	if s.spun {
+		pose.Turn, pose.Scale, pose.Radius = 135, 0.7, size/2
+	}
+	ctx.LayoutSetNext(box, false)
+	ctx.BeginView("box", pose)
+	ctx.EndView()
+
+	// Rows to swipe away.
+	for i := 0; i < len(s.rows); i++ {
+		name := s.rows[i]
+		ctx.LayoutRow([]int{-1}, 1)
+		res := ctx.BeginView(name, microui.View{
+			Fill:      surface,
+			Radius:    ctx.Style.Radius,
+			Pressable: true,
+			LongPress: true,
+			Swipe:     microui.SwipeLeft | microui.SwipeRight,
+			Motion:    microui.Motion{Enter: microui.Fade, Exit: microui.Fade, Change: true},
+		})
+		ctx.LayoutRow([]int{-1}, ctx.TextHeight(ctx.Style.Font))
+		ctx.Label(name)
+		ctx.EndView()
+		switch {
+		case res.Swiped(microui.SwipeLeft | microui.SwipeRight):
+			s.note = "Swiped " + name
+			s.rows = append(s.rows[:i:i], s.rows[i+1:]...)
+			i--
+		case res.LongPressed():
+			s.note = "Held " + name
+		case res.Submitted():
+			s.note = "Tapped " + name
+		}
+	}
+	ctx.LayoutRow([]int{microui.Fr(1), microui.Fr(1)}, 0)
+	if ctx.Button("Add a row").Submitted() {
+		s.next++
+		s.rows = append([]string{"Swipe me " + strconv.Itoa(s.next)}, s.rows...)
+	}
+	ctx.Label(s.note)
 }
 
 // cell draws the next layout cell as a tile showing its width.
