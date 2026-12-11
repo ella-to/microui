@@ -293,6 +293,8 @@ See `examples/boxdrag`, `examples/animation` and `examples/hokm`.
 | Button | `Button(label)`, `ButtonEx(label, icon, opt)` | `Submitted` | label is the ID; `ButtonEx("", microui.IconClose, 0)` is an icon button |
 | Loading button | `ButtonLoading(label, loading)` | `Submitted` | while loading: shows a spinner and ignores presses |
 | Checkbox | `Checkbox(label, *bool)` | `Changed` | ID = address of the bool |
+| Text field | `TextField(*string, microui.TextField{...})` | `Changed`, `Submitted` | a textbox with a hint, length limit, keyboard type and more; see [below](#text-input) |
+| Text area | `Textarea(*string)` | `Changed` | multi-line: wraps, scrolls; fills its cell, so give the row a height |
 | Textbox | `Textbox(*string)`, `TextboxPassword`, `TextboxEx(buf, opt)` | `Changed`, `Submitted` (Enter) | caret, selection, double-click word, horizontal scroll |
 | Slider | `Slider(*T, lo, hi)`, `SliderEx(*T, lo, hi, step, fmt, opt)` | `Changed` | **any numeric T**; ints snap; shift-click to type a value |
 | Number | `Number(*T, step)`, `NumberEx(*T, step, fmt, opt)` | `Changed` | drag horizontally to change; shift-click to type |
@@ -314,6 +316,54 @@ ctx.NumberEx(&height, 0.01, "%.2f m", microui.OptAlignCenter)
 `NoInteract` (visible but inert), `NoFrame`, `NoResize`, `NoScroll`,
 `NoClose`, `NoTitle`, `HoldFocus`, `AutoSize` (window fits its content),
 `Popup`, `Closed` (window starts closed), `Expanded`, `Password`, `Loading`.
+
+### Text input
+
+`Textbox` is the short form of `TextField`, which takes options:
+
+```go
+ctx.TextField(&f.email, microui.TextField{
+	Hint:     "you@example.com",            // shown while empty
+	Keyboard: microui.KeyboardEmail,        // the on-screen keyboard to offer
+	Autofill: microui.AutofillEmail,        // what a password manager may fill in
+	Return:   microui.ReturnNext,           // what the return key says
+	MaxLen:   100,                          // in runes
+})
+ctx.TextField(&f.notes, microui.TextField{Multiline: true, Hint: "Notes"})
+ctx.TextField(&link, microui.TextField{ReadOnly: true, SelectOnFocus: true}) // copy only
+```
+
+`Keyboard`, `Return`, `Caps`, `Autofill` and `NoCorrect` matter on phones and
+in browsers; other renderers ignore them.
+
+* **Your string is the value.** It follows every edit, and you may change it at
+  any time: to clear it, or to amend what was typed. The caret stays put, and
+  the version you rejected is never seen:
+
+  ```go
+  if ctx.TextField(&code, opts).Changed() {
+  	code = strings.ToUpper(code)
+  }
+  ```
+* **Return moves on.** On `Submitted`, focus the next field once you have drawn
+  it. The keyboard stays up throughout:
+
+  ```go
+  next := ctx.Textbox(&first).Submitted()
+  ctx.Textbox(&second)
+  if next {
+  	ctx.SetFocus(ctx.LastID())
+  }
+  ```
+* **Copy from code** with `ctx.Copy(text)`, for a "Copy" button. Pasting needs
+  no code: it arrives as an edit.
+
+With [native widgets](#native-widgets-ios-android-and-the-web) a field is the
+platform's own, so selection, the copy and paste menu, undo, autocorrection,
+input methods, dictation and autofill are exactly what its users know. The
+screen's safe area shrinks to make room for the keyboard, the field being
+typed in is scrolled into view, and tapping elsewhere puts the keyboard away.
+In a terminal, see [the keys](#17-the-terminal-renderer-in-depth).
 
 ---
 
@@ -514,9 +564,9 @@ keys held. Both are `microui.Key` bitmasks:
 
 | keys | used by |
 |------|---------|
-| `KeyBackspace`, `KeyDelete`, `KeyReturn`, `KeyLeft`, `KeyRight`, `KeyHome`, `KeyEnd`, `KeySelectAll` | the textbox |
+| `KeyBackspace`, `KeyDelete`, `KeyReturn`, `KeyLeft`, `KeyRight`, `KeyHome`, `KeyEnd`, `KeySelectAll`, `KeyCopy`, `KeyCut` | text fields |
 | `KeyShift`, `KeyCtrl`, `KeyAlt` | modifiers (selection, word jumps, shift-click) |
-| `KeyUp`, `KeyDown`, `KeyTab`, `KeyEscape`, `KeyPageUp`, `KeyPageDown` | your app: navigation, dismissal |
+| `KeyUp`, `KeyDown`, `KeyTab`, `KeyEscape`, `KeyPageUp`, `KeyPageDown` | your app: navigation, dismissal (and the first two and last two, text areas) |
 
 `ctx.TextInput()` is the text typed this frame. The focused textbox consumes
 it, but custom controls can read it too.
@@ -1017,12 +1067,12 @@ go run ella.to/microui/cmd/microui run ios     ./examples/native  # simulator; n
 go run ella.to/microui/cmd/microui run android ./examples/native  # needs SDK, NDK and a JDK
 ```
 
-**What is native.** Text, `Button` (with its loading state) and scrolling are
-the platform's own: `UIButton`, `android.widget.Button`, `<button>`,
-`UIScrollView` and so on. Press feedback, spinners and momentum run without
-involving Go, and screen readers see ordinary controls. Other controls are
-drawn with native views and work by touch. Text entry is not supported yet:
-a `Textbox` shows its value but brings up no keyboard.
+**What is native.** Text, `Button` (with its loading state), [text
+fields](#text-input) and scrolling are the platform's own: `UIButton`,
+`EditText`, `<input>`, `UIScrollView` and so on. Press feedback, spinners,
+editing and momentum run without waiting for Go, and screen readers see
+ordinary controls. Other controls are drawn with native views and work by
+touch.
 
 **Layout** is microui's on every platform, in logical pixels (points, dp, CSS
 pixels), with text measured by the platform. Use `BeginScreen` for the root and
@@ -1202,9 +1252,9 @@ otherwise. Force a mode with `WithColorMode` or by exporting
 | Shift/Alt/Ctrl + click | modifiers held in `KeyDown` for that frame |
 | Arrows, Home/End, PgUp/PgDn, Delete, Tab, Shift-Tab, Enter, Backspace | CSI, SS3 and CSI-u encodings, with xterm modifiers (Shift/Ctrl+arrows) |
 | Esc | reported after a 40 ms quiet period, so it's never confused with an escape sequence |
-| Ctrl-A | `KeySelectAll` |
-| Paste | bracketed paste, delivered as text (newlines become spaces) |
-| Ctrl-C | quit · **Ctrl-L** full redraw · **Ctrl-Z** suspend (Unix); all three pass through under `SetRawInput` |
+| Ctrl-A, Ctrl-X | `KeySelectAll`, `KeyCut` |
+| Paste | bracketed paste, delivered as text (a single-line field makes spaces of newlines) |
+| Ctrl-C | quit, or `KeyCopy` while a text field has text selected (the clipboard is set with OSC 52) · **Ctrl-L** full redraw · **Ctrl-Z** suspend (Unix); all three pass through under `SetRawInput` |
 
 Input is fed one coherent batch per frame (see §16), so fast typing, held
 Backspace and pastes are never lost or reordered.

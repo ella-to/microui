@@ -18,8 +18,8 @@ Requires **Go 1.27+**: value controls and ID helpers are generic methods.
   draw commands (rects, text, icons, clip regions) that any backend can
   paint: a terminal, a browser canvas, a GPU window, an SVG file.
 * **Batteries included.** Windows, scrollable panels, popups, buttons,
-  checkboxes, sliders and number fields over any numeric type, a textbox with
-  full caret/selection editing, labels, word-wrapped text, headers and tree
+  checkboxes, sliders and number fields over any numeric type, text fields and
+  areas with full caret/selection editing, labels, word-wrapped text, headers and tree
   nodes, plus the primitives to build your own controls.
 * **A solid terminal backend.** Diffed, flicker-free output; truecolor, 256 or
   16 colors; alpha blending; correct wide characters; mouse, keyboard and
@@ -132,6 +132,7 @@ ctx.Slider(&gain, 0, 10)         // any numeric type; shift-click to type a valu
 ctx.Number(&count, 1)            // drag to change
 if ctx.Textbox(&query).Submitted() { search(query) }
 ctx.TextboxPassword(&secret)
+ctx.Textarea(&notes)             // multi-line
 
 if ctx.Header("Advanced").Active() { ... }
 if ctx.BeginTreenode("Root").Active() { ...; ctx.EndTreenode() }
@@ -191,7 +192,7 @@ go run ella.to/microui/cmd/microui run android ./examples/native
 go run ella.to/microui/cmd/microui run web     ./examples/native
 ```
 
-Text, buttons and scrolling are native so far; [GUIDE
+Text, buttons, text input and scrolling are native so far; [GUIDE
 §15](GUIDE.md#15-renderers-targeting-any-platform) has the details.
 
 ### The terminal renderer
