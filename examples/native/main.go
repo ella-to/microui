@@ -6,7 +6,8 @@
 //	go run ./cmd/microui run web     ./examples/native
 //	go run ./examples/native
 //
-// It shows static text, buttons, loading buttons, text input and layout.
+// It is a gallery of what microui can do, and an example of an app with several
+// screens.
 package main
 
 import (
@@ -34,6 +35,10 @@ type app struct {
 	form  form
 	anim  animState
 	liked bool
+	modal modalState
+
+	nav microui.Router
+	tab int
 
 	platform   bool           // use the platform's own look
 	opened     int            // last list row opened
@@ -54,9 +59,23 @@ func newApp(invalidate func()) *app {
 }
 
 var (
-	titleFont   = renderer.Font{Size: 30, Weight: 700}
-	sectionFont = renderer.Font{Size: 13, Weight: 600}
+	titleFont = renderer.Font{Size: 22, Weight: 700}
 )
+
+// pages are what the home screen lists.
+var pages = []struct {
+	path, title string
+	icon        microui.Icon
+	draw        func(*app, *microui.Context)
+}{
+	{"/buttons", "Text and buttons", microui.IconPlay, (*app).buttons},
+	{"/input", "Text input", microui.IconEdit, (*app).input},
+	{"/animation", "Animation and gestures", microui.IconStar, (*app).animation},
+	{"/pictures", "Images and icons", microui.IconImage, (*app).pictures},
+	{"/modals", "Dialogs, sheets and menus", microui.IconCopy, (*app).modals},
+	{"/layout", "Layout", microui.IconMenu, (*app).layout},
+	{"/list", "A long list", microui.IconFile, (*app).list},
+}
 
 func (a *app) ui(ctx *microui.Context) {
 	// Pick up what background work finished since the last frame.
@@ -66,26 +85,125 @@ func (a *app) ui(ctx *microui.Context) {
 		a.status = "Saved"
 	default:
 	}
-	a.cells = a.cells[:0]
-
-	if !ctx.BeginScreen("main").Active() {
-		return
-	}
-	defer ctx.EndScreen()
-
+	ctx.Style.Look = microui.LookThemed
 	if a.platform {
 		ctx.Style.Look = microui.LookPlatform
-	} else {
-		ctx.Style.Look = microui.LookThemed
+	}
+	ctx.Route(&a.nav, func(path string) {
+		for _, p := range pages {
+			if p.path == path {
+				ctx.NavBar(p.title, &a.nav)
+				ctx.BeginBody("body", 0)
+				p.draw(a, ctx)
+				ctx.EndBody()
+				return
+			}
+		}
+		a.home(ctx)
+	})
+}
+
+func (a *app) home(ctx *microui.Context) {
+	ctx.NavBar("microui", nil)
+	ctx.BeginBody("home", ctx.TabBarHeight())
+	switch a.tab {
+	case 0:
+		for _, p := range pages {
+			if row(ctx, p.title, p.icon) {
+				a.nav.Push(p.path)
+			}
+		}
+	case 1:
+		a.text(ctx)
+	}
+	ctx.EndBody()
+	ctx.TabBar(&a.tab,
+		microui.Tab{Label: "Gallery", Icon: microui.IconHome},
+		microui.Tab{Label: "About", Icon: microui.IconInfo})
+}
+
+// row draws a row of a list that leads somewhere, and reports whether it was
+// pressed.
+func row(ctx *microui.Context, title string, icon microui.Icon) bool {
+	ctx.LayoutRow([]int{-1}, 1)
+	res := ctx.BeginView(title, microui.View{
+		Fill:      ctx.Style.Colors[microui.ColorBase],
+		Radius:    ctx.Style.Radius,
+		Pressable: true,
+		Label:     title,
+	})
+	size := max(ctx.Style.IconSize, 1)
+	ctx.LayoutRow([]int{size, microui.Fr(1), size}, size)
+	ctx.Icon(icon)
+	ctx.Label(title)
+	ctx.Icon(microui.IconForward)
+	ctx.EndView()
+	return res.Submitted()
+}
+
+// modalState is what the modals page has open.
+type modalState struct {
+	dialog, sheet, menu bool
+	note                string
+	comment             string
+}
+
+func (a *app) modals(ctx *microui.Context) {
+	m := &a.modal
+	ctx.LayoutRow([]int{-1}, 0)
+	if ctx.Button("Open a dialog").Submitted() {
+		m.dialog = true
+	}
+	if ctx.BeginDialog("dialog", &m.dialog).Active() {
+		heading(ctx, titleFont, "Delete it?")
+		ctx.LayoutRow([]int{-1}, ctx.TextHeight(ctx.Style.Font))
+		ctx.Text("A dialog is as tall as what is in it. Press outside it, or go back, to close it.")
+		ctx.LayoutRow([]int{microui.Fr(1), microui.Fr(1)}, 0)
+		if ctx.Button("Cancel").Submitted() {
+			m.dialog = false
+		}
+		if ctx.Button("Delete").Submitted() {
+			m.dialog = false
+			ctx.Toast("Deleted")
+		}
+		ctx.EndDialog()
 	}
 
-	a.text(ctx)
-	a.buttons(ctx)
-	a.input(ctx)
-	a.animation(ctx)
-	a.pictures(ctx)
-	a.layout(ctx)
-	a.list(ctx)
+	if ctx.Button("Open a sheet").Submitted() {
+		m.sheet = true
+	}
+	if ctx.BeginSheet("sheet", &m.sheet).Active() {
+		heading(ctx, titleFont, "Leave a comment")
+		ctx.LayoutRow([]int{-1}, 0)
+		sent := ctx.TextField(&m.comment, microui.TextField{Hint: "Drag me down to close", Return: microui.ReturnSend}).Submitted()
+		if ctx.Button("Send").Submitted() || sent {
+			m.sheet = false
+			ctx.Toast("Sent: " + m.comment)
+			m.comment = ""
+		}
+		ctx.EndSheet()
+	}
+
+	if ctx.ButtonEx("Open a menu", microui.IconMore, microui.OptAlignCenter).Submitted() {
+		m.menu = true
+	}
+	if ctx.BeginMenu("menu", &m.menu, ctx.LastRect).Active() {
+		if ctx.MenuItem("Rename", microui.IconEdit).Submitted() {
+			m.note = "Renamed"
+		}
+		if ctx.MenuItem("Share", microui.IconShare).Submitted() {
+			m.note = "Shared"
+		}
+		if ctx.MenuItem("Delete", microui.IconTrash).Submitted() {
+			m.note = "Deleted"
+		}
+		ctx.EndMenu()
+	}
+	if ctx.Button("Show a toast").Submitted() {
+		ctx.Toast("Hello from a toast")
+	}
+	ctx.LayoutRow([]int{-1}, ctx.TextHeight(ctx.Style.Font))
+	ctx.LabelEx(m.note, microui.OptAlignCenter)
 }
 
 // heading draws a line of text in font.
@@ -104,7 +222,6 @@ func (a *app) text(ctx *microui.Context) {
 }
 
 func (a *app) buttons(ctx *microui.Context) {
-	heading(ctx, sectionFont, "BUTTONS")
 	ctx.LayoutRow([]int{microui.Fr(1), microui.Fr(1)}, 0)
 	if ctx.Button("Tap me").Submitted() {
 		a.taps++
@@ -151,7 +268,6 @@ type form struct {
 }
 
 func (a *app) input(ctx *microui.Context) {
-	heading(ctx, sectionFont, "TEXT INPUT")
 	f := &a.form
 
 	// field draws a field that Return leaves for the one after it.
@@ -241,7 +357,6 @@ type animState struct {
 }
 
 func (a *app) animation(ctx *microui.Context) {
-	heading(ctx, sectionFont, "ANIMATION AND GESTURES")
 	s := &a.anim
 	accent := ctx.Style.Colors[microui.ColorButton]
 	surface := ctx.Style.Colors[microui.ColorBase]
@@ -349,7 +464,6 @@ var gradient = func() *microui.Image {
 }()
 
 func (a *app) pictures(ctx *microui.Context) {
-	heading(ctx, sectionFont, "IMAGES AND ICONS")
 	unit := ctx.Style.Size.Y + 2*ctx.Style.Padding
 	ctx.LayoutRow([]int{microui.Fr(1), microui.Fr(1), microui.Fr(1)}, 2*unit)
 	radius := ctx.Style.Radius
@@ -388,7 +502,7 @@ func (a *app) cell(ctx *microui.Context) {
 }
 
 func (a *app) layout(ctx *microui.Context) {
-	heading(ctx, sectionFont, "LAYOUT")
+	a.cells = a.cells[:0]
 	unit := ctx.Style.Size.X
 
 	ctx.LayoutRow([]int{microui.Fr(1), microui.Fr(1), microui.Fr(1)}, 0) // thirds
@@ -422,10 +536,6 @@ func (a *app) layout(ctx *microui.Context) {
 const rows = 1000
 
 func (a *app) list(ctx *microui.Context) {
-	heading(ctx, sectionFont, "LIST OF "+strconv.Itoa(rows))
-	control := ctx.Style.Size.Y + 2*ctx.Style.Padding
-	ctx.LayoutRow([]int{-1}, control*6)
-	ctx.BeginPanel("list")
 	ctx.LayoutRow([]int{microui.Fr(1), ctx.Style.Size.X}, 0)
 	for i := range rows {
 		ctx.PushID(i)
@@ -439,7 +549,6 @@ func (a *app) list(ctx *microui.Context) {
 		}
 		ctx.PopID()
 	}
-	ctx.EndPanel()
 }
 
 func main() {

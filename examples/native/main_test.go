@@ -11,8 +11,11 @@ import (
 
 // testApp returns the app and a function running one frame of it on a
 // headless terminal, returning what that shows.
-func testApp(w, h int) (*app, func() string, *microui.Context) {
+func testApp(w, h int, page string) (*app, func() string, *microui.Context) {
 	a := newApp(func() {})
+	if page != "/" {
+		a.nav.Push(page)
+	}
 	a.saveTime = 0
 	term := renderer.NewHeadless(w, h)
 	ctx := microui.New()
@@ -32,7 +35,7 @@ func testApp(w, h int) (*app, func() string, *microui.Context) {
 
 func TestLayoutLinesUp(t *testing.T) {
 	for _, width := range []int{60, 61, 80, 137} {
-		a, frame, ctx := testApp(width, 100)
+		a, frame, ctx := testApp(width, 100, "/layout")
 		frame()
 		frame() // scrollbars settle
 		c := a.cells
@@ -61,7 +64,7 @@ func TestLayoutLinesUp(t *testing.T) {
 }
 
 func TestSave(t *testing.T) {
-	a, frame, ctx := testApp(80, 60)
+	a, frame, ctx := testApp(80, 60, "/buttons")
 	a.saveTime = time.Hour // it never finishes by itself
 	if s := frame(); !strings.Contains(s, "Nothing saved yet") {
 		t.Fatalf("first frame shows\n%s", s)
@@ -80,7 +83,7 @@ func TestSave(t *testing.T) {
 }
 
 func TestForm(t *testing.T) {
-	a, frame, ctx := testApp(80, 100)
+	a, frame, ctx := testApp(80, 100, "/input")
 	ctx.SetClipboard = func(string) {}
 	frame()
 	typed := func(s string) { ctx.InputText(s); frame() }
@@ -116,7 +119,7 @@ func TestForm(t *testing.T) {
 }
 
 func TestTap(t *testing.T) {
-	a, frame, ctx := testApp(80, 60)
+	a, frame, ctx := testApp(80, 60, "/buttons")
 	frame()
 	click(t, ctx, frame, "Tap me")
 	click(t, ctx, frame, "Tap me")
@@ -148,4 +151,45 @@ func click(t *testing.T, ctx *microui.Context, frame func() string, label string
 		return
 	}
 	t.Fatalf("no %q on screen", label)
+}
+
+// TestPages opens every page from the home screen, and goes back.
+func TestPages(t *testing.T) {
+	for _, p := range pages {
+		a, frame, ctx := testApp(80, 100, "/")
+		click(t, ctx, frame, p.title)
+		if a.nav.Path() != p.path {
+			t.Fatalf("pressing %q led to %q", p.title, a.nav.Path())
+		}
+		for range 3 {
+			frame()
+		}
+		ctx.InputBack()
+		frame()
+		if a.nav.Path() != "/" {
+			t.Fatalf("going back led to %q", a.nav.Path())
+		}
+	}
+}
+
+func TestModals(t *testing.T) {
+	a, frame, ctx := testApp(80, 60, "/modals")
+	frame()
+	click(t, ctx, frame, "Open a dialog")
+	if s := frame(); !strings.Contains(s, "Delete it?") {
+		t.Fatalf("no dialog:\n%s", s)
+	}
+	click(t, ctx, frame, "Cancel")
+	if s := frame(); strings.Contains(s, "Delete it?") || a.modal.dialog {
+		t.Fatalf("the dialog stayed:\n%s", s)
+	}
+	click(t, ctx, frame, "Open a menu")
+	click(t, ctx, frame, "Rename")
+	if s := frame(); a.modal.menu || !strings.Contains(s, "Renamed") {
+		t.Fatalf("after picking from the menu:\n%s", s)
+	}
+	click(t, ctx, frame, "Show a toast")
+	if s := frame(); !strings.Contains(s, "Hello from a toast") {
+		t.Fatalf("no toast:\n%s", s)
+	}
 }
