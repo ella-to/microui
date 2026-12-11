@@ -189,23 +189,33 @@ func (c *Context) iconButton(id ID, label string, icon Icon, r Rect, opt Option)
 		v.Inert, v.Fade = true, 0.55
 	}
 	res := c.beginView(id, r, &v)
-	ink := st.Colors[ColorText]
-	at := c.iconRect(r)
-	if label != "" {
-		w := c.TextWidth(st.Font, label)
-		total := at.W + st.Spacing + w
-		at.X = r.X + (r.W-total)/2
-		switch {
-		case opt.has(OptAlignRight):
-			at.X = r.X + r.W - st.Padding - total
-		case !opt.has(OptAlignCenter):
-			at.X = r.X + st.Padding
-		}
-		th := c.TextHeight(st.Font)
-		c.DrawText(st.Font, label, Vec2{X: at.X + at.W + st.Spacing, Y: r.Y + (r.H-th)/2}, ink)
-	}
-	c.DrawIcon(icon, at, ink)
+	c.drawIconLabel(label, icon, r, opt)
 	c.placeView(r)
 	c.lastID = id
 	return res
+}
+
+// drawIconLabel draws an icon followed by a label, if any, in r.
+func (c *Context) drawIconLabel(label string, icon Icon, r Rect, opt Option) {
+	st := c.Style
+	ink := st.Colors[ColorText]
+	at := c.iconRect(r)
+	if label != "" {
+		font, th := st.Font, c.TextHeight(st.Font)
+		if at == r { // of no particular size: as large as the text
+			at = Rect{Y: r.Y + (r.H-th)/2, W: th, H: th}
+		}
+		gap := min(st.Spacing, th)
+		total := at.W + gap + c.TextWidth(font, label)
+		switch {
+		case opt.has(OptAlignCenter):
+			at.X = r.X + (r.W-total)/2
+		case opt.has(OptAlignRight):
+			at.X = r.X + r.W - st.Padding - total
+		default:
+			at.X = r.X + st.Padding
+		}
+		c.DrawText(font, label, Vec2{X: at.X + at.W + gap, Y: r.Y + (r.H-th)/2}, ink)
+	}
+	c.DrawIcon(icon, at, ink)
 }

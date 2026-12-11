@@ -232,10 +232,14 @@ func (c *Context) ButtonEx(label string, icon Icon, opt Option) Result {
 		res |= ResSubmit
 	}
 	c.DrawControlFrame(id, r, ColorButton, opt)
-	if label != "" {
+	switch {
+	case icon == 0:
 		c.DrawControlText(label, r, ColorText, opt)
-	}
-	if icon != 0 {
+	case label != "":
+		c.PushClipRect(r)
+		c.drawIconLabel(label, icon, r, opt)
+		c.PopClipRect()
+	default:
 		c.DrawIcon(icon, r, c.Style.Colors[ColorText])
 	}
 	return res
