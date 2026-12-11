@@ -438,3 +438,30 @@ func TestOffscreenStillResponds(t *testing.T) {
 		t.Fatalf("a view out of sight was drawn: %+v", w.Rect)
 	}
 }
+
+// BenchmarkVisibleControls is a screenful of native controls in sight.
+func BenchmarkVisibleControls(b *testing.B) {
+	c := viewCtx()
+	c.Widgets |= Widgets(WidgetTextbox, WidgetSlider)
+	c.InputViewport(400, 2000, Insets{})
+	var on [10]bool
+	var text [5]string
+	var level [5]float64
+	b.ReportAllocs()
+	for b.Loop() {
+		screen(c, func() {
+			c.LayoutRow([]int{-1}, 40)
+			for i := range 10 {
+				c.PushID(i)
+				c.ListRow("Row", "detail", IconStar, true)
+				c.Button("Open")
+				c.Switch("Switch", &on[i])
+				c.PopID()
+			}
+			for i := range 5 {
+				c.Textbox(&text[i])
+				c.Slider(&level[i], 0, 1)
+			}
+		})
+	}
+}

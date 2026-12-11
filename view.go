@@ -253,7 +253,7 @@ func (c *Context) beginView(id ID, r Rect, v *View) Result {
 	}
 	s.pad = max(s.pad, 0)
 	if c.Widgets.Has(WidgetView) {
-		c.pushWidget(CommandWidgetBegin, Widget{Kind: WidgetView, ID: id, Rect: r, View: *v})
+		c.pushWidget(CommandWidgetBegin, WidgetView, id, r).View = *v
 	} else {
 		c.pushCommand(Command{Type: CommandRect, Color: fill}) // endView knows where
 	}

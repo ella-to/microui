@@ -96,8 +96,6 @@ func (c *Context) Image(m *Image, p Picture) {
 		}
 		return
 	}
-	c.pushWidget(CommandWidget, Widget{
-		Kind: WidgetImage, ID: hashUint64(c.idSeed(), uint64(uint32(m.id))), Rect: r,
-		Image: m, Fit: p.Fit, Radius: p.Radius, Text: p.Label,
-	})
+	w := c.pushWidget(CommandWidget, WidgetImage, hashUint64(c.idSeed(), uint64(uint32(m.id))), r)
+	w.Image, w.Fit, w.Radius, w.Text = m, p.Fit, p.Radius, p.Label
 }
