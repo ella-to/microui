@@ -24,6 +24,8 @@ that someone who has not seen the investigation can pick it up.
 | W7, part 1 | Done | `basic` 3.86 MB (1.08 MB gzipped) | 3.44 MB (−11%), 0.97 MB gzipped (−10%). Programs that use `image.Decode` must now import the formats themselves |
 | W7, part 2 | **NO** | `reflect` stays linked in anyway: the core needs `fmt`, which imports it | |
 | W7, part 3 | **NO** for the server | Compressing on localhost saves no time. The guide now says to compress on a real server (3.44 MB → 0.97 MB) | |
+| W4 | Done | A call by name: 2.14 µs (in Node) | 1.89 µs (−11%) for `textWidth` and `apply` |
+| W5 | **NO** | Not reading an event's text: 902 µs per 100 events | 866 µs (−4%): too small, and the runs overlap |
 
 ## Read this first
 
