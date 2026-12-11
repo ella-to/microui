@@ -22,6 +22,8 @@ that someone who has not seen the investigation can pick it up.
 | S2 | Done, differently | `NativeText` 9.62 µs | 6.15 µs (−36%); new strings every frame: −19%. The width cannot ride in the command without changing public `Command` values, so the second lookup was made cheap instead |
 | X1 | Done | `ScrollNewRows` 12.4 µs | 7.68 µs (−38%) |
 | W7, part 1 | Done | `basic` 3.86 MB (1.08 MB gzipped) | 3.44 MB (−11%), 0.97 MB gzipped (−10%). Programs that use `image.Decode` must now import the formats themselves |
+| W7, part 2 | **NO** | `reflect` stays linked in anyway: the core needs `fmt`, which imports it | |
+| W7, part 3 | **NO** for the server | Compressing on localhost saves no time. The guide now says to compress on a real server (3.44 MB → 0.97 MB) | |
 
 ## Read this first
 

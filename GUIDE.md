@@ -239,7 +239,10 @@ to change anything.
 go run ella.to/microui/cmd/microui run web .
 ```
 
-Then open the address it shows you.
+Then open the address it shows you. To put it on a website of your own, use
+`build` rather than `run`, and copy what it makes in `build/web` to your
+server. Have the server compress `main.wasm`, with gzip or Brotli: it becomes
+less than a third of the size.
 
 **On an iPhone:** you need a Mac with Xcode. Start a simulator (open Xcode's
 *Simulator* app), and then:
