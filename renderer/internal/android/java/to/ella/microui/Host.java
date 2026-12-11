@@ -32,14 +32,15 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 final class Host {
     static final int EV_ATTACH = 1, EV_VIEWPORT = 2, EV_ACTION = 3, EV_SCROLL = 4;
-    static final int EV_MOVE = 5, EV_DOWN = 6, EV_UP = 7, EV_FOCUS = 10;
+    static final int EV_MOVE = 5, EV_DOWN = 6, EV_UP = 7, EV_FOCUS = 10, EV_GESTURE = 11;
 
     static final int KIND_SCROLL = 3, KIND_BUTTON = 4;
     static final int KIND_BOX = 5, KIND_TEXT = 6, KIND_ICON = 7;
-    static final int KIND_FIELD = 8, KIND_AREA = 9;
+    static final int KIND_FIELD = 8, KIND_AREA = 9, KIND_VIEW = 10;
 
     static final int LOADING = 1, DISABLED = 2, PLATFORM_LOOK = 4, CENTER = 8, RIGHT = 16;
-    static final int FOCUSED = 32;
+    static final int FOCUSED = 32, INERT = 64, PRESSABLE = 128, LONG_PRESS = 256, CLIPPED = 512;
+    static final int SELECTED = 1024, SWIPE_SHIFT = 16;
 
     /** A font and its position in a line. Sizes are in pixels. */
     static final class Font {
@@ -258,6 +259,9 @@ final class Host {
 
     // ---- batches ----------------------------------------------------------------------------
 
+    /** The views a batch made. */
+    private static final ArrayList<Views.Pane> arrived = new ArrayList<>();
+
     static void apply(ByteBuffer ops) {
         ops.order(ByteOrder.LITTLE_ENDIAN);
         while (ops.hasRemaining()) {
@@ -271,6 +275,9 @@ final class Host {
                     }
                     views.set(slot, v);
                     body(views.get(k >>> 8)).addView(v);
+                    if (v instanceof Views.Pane) {
+                        arrived.add((Views.Pane) v);
+                    }
                     break;
                 }
                 case 2: { // remove
@@ -280,6 +287,19 @@ final class Host {
                         leaveField();
                     }
                     ((ViewGroup) v.getParent()).removeView(v);
+                    break;
+                }
+                case 6: // forget
+                    ((Views.Node) views.set(slot, null)).setSlot(-1);
+                    break;
+                case 7: { // exit
+                    Views.Group v = (Views.Group) views.set(slot, null);
+                    int ms = ops.getInt();
+                    v.setSlot(-1);
+                    if (v.hasFocus()) {
+                        leaveField();
+                    }
+                    v.exit(ms);
                     break;
                 }
                 case 3: { // move
@@ -298,6 +318,10 @@ final class Host {
                     throw new IllegalStateException("microui: bad batch");
             }
         }
+        for (Views.Pane v : arrived) {
+            v.arrive();
+        }
+        arrived.clear();
         applyFocus();
     }
 

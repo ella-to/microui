@@ -1,5 +1,6 @@
 package to.ella.microui;
 
+import android.animation.ValueAnimator;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.res.ColorStateList;
@@ -22,9 +23,12 @@ import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
+import android.view.ViewPropertyAnimator;
 import android.view.WindowInsets;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.animation.PathInterpolator;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
@@ -40,6 +44,8 @@ final class Views {
     private static final int FILL = 1 << 5, RADIUS = 1 << 6, STATE = 1 << 7, ICON = 1 << 8;
     private static final int CONTENT = 1 << 9, SCROLL = 1 << 10;
     private static final int PAD = 1 << 11, HINT = 1 << 12, TRAITS = 1 << 13, ACCENT = 1 << 14;
+
+    private static final int SHADOW = 1 << 15, POSE = 1 << 16, MOTION = 1 << 17;
 
     private static final int NO_CORRECT = 1 << 16, PASSWORD = 1 << 17;
     private static final int READ_ONLY = 1 << 18, SELECT_ON_FOCUS = 1 << 19;
@@ -69,6 +75,9 @@ final class Views {
             case Host.KIND_FIELD:
             case Host.KIND_AREA:
                 n = new Field(c, kind == Host.KIND_AREA);
+                break;
+            case Host.KIND_VIEW:
+                n = new Pane(c);
                 break;
             case Host.KIND_TEXT:
                 n = new Text(c);
@@ -138,6 +147,35 @@ final class Views {
                 ((Place) getLayoutParams()).read(ops);
                 place(this);
             }
+            if ((mask & STATE) != 0) {
+                setInert((ops.getInt() & Host.INERT) != 0);
+            }
+        }
+
+        private boolean inert;
+
+        /** Ignores the user, or not. */
+        void setInert(boolean on) {
+            inert = on;
+            setImportantForAccessibility(
+                    on ? IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS : IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        }
+
+        @Override
+        public boolean dispatchTouchEvent(MotionEvent e) {
+            return !inert && super.dispatchTouchEvent(e);
+        }
+
+        /** Plays the exit animation, if there is one, and then goes. */
+        void exit(int ms) {
+            setInert(true);
+            postDelayed(
+                    () -> {
+                        if (getParent() != null) {
+                            ((ViewGroup) getParent()).removeView(this);
+                        }
+                    },
+                    ms);
         }
 
         @Override
@@ -175,6 +213,9 @@ final class Views {
         @Override
         @SuppressLint("ClickableViewAccessibility")
         public boolean onTouchEvent(MotionEvent e) {
+            if (isClickable() || isLongClickable()) {
+                return super.onTouchEvent(e); // a press
+            }
             int kind;
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
@@ -257,6 +298,32 @@ final class Views {
         private final class Horizontal extends HorizontalScrollView {
             Horizontal(Context c) {
                 super(c);
+            }
+
+            private boolean wide() {
+                return canScrollHorizontally(1) || canScrollHorizontally(-1);
+            }
+
+            // Left to itself, it takes every sideways drag, even with nothing
+            // to scroll, and at the end of one moves the focus to some field.
+            @Override
+            public boolean onInterceptTouchEvent(MotionEvent e) {
+                return wide() && super.onInterceptTouchEvent(e);
+            }
+
+            @Override
+            @SuppressLint("ClickableViewAccessibility")
+            public boolean onTouchEvent(MotionEvent e) {
+                return wide() && super.onTouchEvent(e);
+            }
+
+            @Override
+            public void fling(int speed) {
+                View focused = findFocus();
+                super.fling(speed);
+                if (focused == null && findFocus() != null) {
+                    Host.surface.requestFocus();
+                }
             }
 
             @Override
@@ -1077,6 +1144,405 @@ final class Views {
                 g.setStroke(px(1), line);
             }
             return g;
+        }
+    }
+
+    /** A view with an appearance, gestures and animations. */
+    static final class Pane extends Group {
+        private int fill, line, radius, state, role, shadow;
+        private String label = "";
+        private float alpha = 1, scale = 1, turn;
+        private int x, y; // offset, in pixels
+        private int enter, leave, curve, ms;
+        private boolean change, fresh = true;
+
+        Pane(Context c) {
+            super(c);
+        }
+
+        private static final float[][] CURVES = {
+            {0.2f, 0.8f, 0.2f, 1}, {0.45f, 0, 0.55f, 1}, {0, 0, 1, 1}, {0.34f, 1.4f, 0.64f, 1},
+        };
+
+        private ViewPropertyAnimator animation() {
+            float[] c = CURVES[curve & 3];
+            return animate().setDuration(ms).setInterpolator(new PathInterpolator(c[0], c[1], c[2], c[3]));
+        }
+
+        /** Moves to how Go last said to look, or jumps there. */
+        private void pose(boolean animated) {
+            if (animated) {
+                animation().alpha(alpha).scaleX(scale).scaleY(scale).rotation(turn).translationX(x).translationY(y);
+                return;
+            }
+            animate().cancel();
+            setAlpha(alpha);
+            setScaleX(scale);
+            setScaleY(scale);
+            setRotation(turn);
+            setTranslationX(x);
+            setTranslationY(y);
+        }
+
+        private static final int FADE = 1, ZOOM = 2, LEFT = 4, RIGHT_EDGE = 8, TOP = 16, BOTTOM = 32, NEAR = 64;
+
+        /** Returns where an effect puts the view, relative to where it belongs. */
+        private float awayX(int effect) {
+            float d = (effect & NEAR) != 0 ? px(24) : ((Place) getLayoutParams()).width;
+            return (effect & LEFT) != 0 ? -d : (effect & RIGHT_EDGE) != 0 ? d : 0;
+        }
+
+        private float awayY(int effect) {
+            float d = (effect & NEAR) != 0 ? px(24) : ((Place) getLayoutParams()).height;
+            return (effect & TOP) != 0 ? -d : (effect & BOTTOM) != 0 ? d : 0;
+        }
+
+        /** Plays the enter animation, if there is one. */
+        void arrive() {
+            fresh = false;
+            if (enter == 0) {
+                return;
+            }
+            if ((enter & FADE) != 0) {
+                setAlpha(0);
+            }
+            if ((enter & ZOOM) != 0) {
+                setScaleX(scale * 0.92f);
+                setScaleY(scale * 0.92f);
+            }
+            setTranslationX(x + awayX(enter));
+            setTranslationY(y + awayY(enter));
+            pose(true);
+        }
+
+        @Override
+        void exit(int lingering) {
+            super.exit(lingering);
+            if (leave == 0) {
+                return;
+            }
+            ViewPropertyAnimator a = animation();
+            if ((leave & FADE) != 0) {
+                a.alpha(0);
+            }
+            if ((leave & ZOOM) != 0) {
+                a.scaleX(scale * 0.92f).scaleY(scale * 0.92f);
+            }
+            if ((leave & (LEFT | RIGHT_EDGE | TOP | BOTTOM)) != 0) {
+                a.translationX(x + awayX(leave)).translationY(y + awayY(leave));
+            }
+        }
+
+        @Override
+        public void props(int mask, ByteBuffer ops) {
+            boolean shape = false, posed = false;
+            int oldFill = fill;
+            float movedX = 0, movedY = 0;
+            if ((mask & FRAME) != 0) {
+                Place p = (Place) getLayoutParams();
+                int l = p.left, t = p.top;
+                shape = p.read(ops);
+                movedX = l - p.left;
+                movedY = t - p.top;
+                place(this);
+            }
+            if ((mask & FILL) != 0) {
+                fill = ops.getInt();
+                ops.getInt(); // how it looks hovered
+                ops.getInt(); // and pressed, which is its own affair
+                line = ops.getInt();
+                shape = true;
+            }
+            if ((mask & RADIUS) != 0) {
+                radius = ops.getInt();
+                shape = true;
+            }
+            if ((mask & STATE) != 0) {
+                state = ops.getInt();
+                setInert((state & Host.INERT) != 0);
+                setClipToOutline((state & Host.CLIPPED) != 0);
+                touchable();
+                shape = true;
+            }
+            if ((mask & HINT) != 0) {
+                label = Host.readText(ops);
+            }
+            if ((mask & TRAITS) != 0) {
+                role = ops.getInt();
+            }
+            if ((mask & SHADOW) != 0) {
+                shadow = ops.getInt();
+                setElevation(px(shadow) / 2f);
+            }
+            if ((mask & POSE) != 0) {
+                alpha = ops.getFloat();
+                scale = ops.getFloat();
+                turn = ops.getFloat();
+                x = px(ops.getInt());
+                y = px(ops.getInt());
+                posed = true;
+            }
+            if ((mask & MOTION) != 0) {
+                int w = ops.getInt();
+                enter = w & 255;
+                leave = (w >> 8) & 255;
+                curve = (w >> 16) & 255;
+                change = w >>> 24 != 0;
+                ms = ops.getInt();
+            }
+            if ((mask & (HINT | TRAITS | STATE)) != 0) {
+                describe();
+            }
+            boolean animated = change && !fresh;
+            if (shape) {
+                setBackground(background(fill));
+                if (animated && oldFill != fill) {
+                    ValueAnimator a = ValueAnimator.ofArgb(oldFill, fill).setDuration(ms);
+                    GradientDrawable g = (GradientDrawable) getBackground();
+                    a.addUpdateListener(v -> g.setColor((int) v.getAnimatedValue()));
+                    a.start();
+                }
+            }
+            if (animated && (movedX != 0 || movedY != 0)) {
+                // It is laid out where it belongs, and moves there from where it was.
+                setTranslationX(getTranslationX() + movedX);
+                setTranslationY(getTranslationY() + movedY);
+                posed = true;
+            }
+            if (posed && !dragging) {
+                pose(animated);
+            }
+        }
+
+        private GradientDrawable background(int color) {
+            Place p = (Place) getLayoutParams();
+            GradientDrawable g = new GradientDrawable();
+            g.setColor(color);
+            g.setCornerRadius(Math.min(px(radius), Math.min(p.width, p.height) / 2f));
+            if (line >>> 24 != 0) {
+                g.setStroke(px(1), line);
+            }
+            return g;
+        }
+
+        private void describe() {
+            boolean on = (state & Host.SELECTED) != 0;
+            setContentDescription(label.isEmpty() ? null : label);
+            setSelected(on);
+            if (Build.VERSION.SDK_INT >= 28) {
+                setAccessibilityHeading(role == 5);
+            }
+            setAccessibilityDelegate(
+                    new AccessibilityDelegate() {
+                        @Override
+                        public void onInitializeAccessibilityNodeInfo(View v, AccessibilityNodeInfo info) {
+                            super.onInitializeAccessibilityNodeInfo(v, info);
+                            String[] names = {
+                                null, "Button", "CheckBox", "Switch", "TabWidget", null, "ImageView", null,
+                            };
+                            String name = names[role < names.length ? role : 0];
+                            if (name != null) {
+                                info.setClassName("android.widget." + name);
+                            } else if ((state & Host.PRESSABLE) != 0) {
+                                info.setClassName("android.widget.Button");
+                            }
+                            if (role == 2 || role == 3) {
+                                info.setCheckable(true);
+                                info.setChecked(on);
+                            }
+                        }
+                    });
+        }
+
+        // ---- presses
+
+        private float touchX, touchY;
+
+        private void touchable() {
+            boolean press = (state & Host.PRESSABLE) != 0, hold = (state & Host.LONG_PRESS) != 0;
+            setOnClickListener(press ? v -> act() : null);
+            setClickable(press);
+            setOnLongClickListener(
+                    hold
+                            ? v -> {
+                                if (slot > 0) {
+                                    Host.nativeEvent(Host.EV_GESTURE, slot, 1, 0, 0, 0, 0, 0);
+                                }
+                                return true;
+                            }
+                            : null);
+            setLongClickable(hold);
+            setFocusable(press);
+        }
+
+        private void act() {
+            if (slot <= 0) {
+                return;
+            }
+            int[] here = new int[2], origin = new int[2];
+            getLocationInWindow(here);
+            Host.surface.getLocationInWindow(origin);
+            Host.nativeEvent(
+                    Host.EV_ACTION, slot, (here[0] - origin[0] + touchX) / Host.density,
+                    (here[1] - origin[1] + touchY) / Host.density, 1, 0, 0, 0);
+        }
+
+        @Override
+        protected void drawableStateChanged() {
+            super.drawableStateChanged();
+            if ((state & Host.PRESSABLE) != 0 && !dragging) {
+                setAlpha(isPressed() ? alpha * 0.7f : alpha);
+            }
+        }
+
+        // ---- swipes
+
+        private float startX, startY;
+        private long startTime;
+        private boolean watching, dragging;
+        private int dir;
+
+        private int swipe() {
+            return state >>> Host.SWIPE_SHIFT;
+        }
+
+        @Override
+        public void requestDisallowInterceptTouchEvent(boolean disallow) {
+            if (swipe() == 0) {
+                super.requestDisallowInterceptTouchEvent(disallow);
+            } else if (getParent() != null) {
+                // This view decides for itself; what it is in should not.
+                getParent().requestDisallowInterceptTouchEvent(disallow);
+            }
+        }
+
+        @Override
+        public boolean onInterceptTouchEvent(MotionEvent e) {
+            return swipe() != 0 && follow(e);
+        }
+
+        @Override
+        @SuppressLint("ClickableViewAccessibility")
+        public boolean onTouchEvent(MotionEvent e) {
+            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                touchX = e.getX();
+                touchY = e.getY();
+            }
+            if (swipe() == 0) {
+                return super.onTouchEvent(e);
+            }
+            boolean was = dragging;
+            if (!follow(e)) {
+                return super.onTouchEvent(e);
+            }
+            if (!was) { // it is no press after all
+                MotionEvent cancel = MotionEvent.obtain(e);
+                cancel.setAction(MotionEvent.ACTION_CANCEL);
+                super.onTouchEvent(cancel);
+                cancel.recycle();
+            }
+            return true;
+        }
+
+        /** Handles a touch, reporting whether it is part of a drag. */
+        private boolean follow(MotionEvent e) {
+            float dx = e.getRawX() - startX, dy = e.getRawY() - startY;
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    startX = e.getRawX();
+                    startY = e.getRawY();
+                    startTime = e.getEventTime();
+                    watching = true;
+                    dragging = false;
+                    return false;
+                case MotionEvent.ACTION_MOVE:
+                    if (!watching) {
+                        return false;
+                    }
+                    if (!dragging) {
+                        if (Math.max(Math.abs(dx), Math.abs(dy)) < ViewConfiguration.get(getContext()).getScaledTouchSlop()) {
+                            return false;
+                        }
+                        dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 2 : 1) : (dy > 0 ? 8 : 4);
+                        if ((swipe() & dir) == 0 || !atEdge() || scrolls(this, dir)) {
+                            watching = false;
+                            return false;
+                        }
+                        dragging = true;
+                        if (getParent() != null) {
+                            getParent().requestDisallowInterceptTouchEvent(true);
+                        }
+                        animate().cancel();
+                        setAlpha(alpha);
+                    }
+                    if ((dir & 3) != 0) {
+                        setTranslationX(x + along(dx));
+                    } else {
+                        setTranslationY(y + along(dy));
+                    }
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    watching = false;
+                    if (!dragging) {
+                        return false;
+                    }
+                    float far = Math.abs(along((dir & 3) != 0 ? dx : dy));
+                    float size = (dir & 3) != 0 ? getWidth() : getHeight();
+                    float speed = far / Math.max(e.getEventTime() - startTime, 1);
+                    dragging = false;
+                    if (e.getActionMasked() == MotionEvent.ACTION_UP && slot > 0
+                            && (far > Math.min(size * 0.35f, px(160)) || far > px(24) && speed > px(1) * 0.5f)) {
+                        Host.nativeEvent(Host.EV_GESTURE, slot, dir << 1, 0, 0, 0, 0, 0);
+                    }
+                    if (slot > 0) { // not gone as a result: back it goes
+                        animate().setDuration(220).translationX(x).translationY(y);
+                    }
+                    return true;
+                default:
+                    return dragging;
+            }
+        }
+
+        /** Returns how far a drag by d goes in its direction. */
+        private float along(float d) {
+            return (dir & (2 | 8)) != 0 ? Math.max(d, 0) : Math.min(d, 0);
+        }
+
+        /** Reports whether the drag started where one in its direction may. */
+        private boolean atEdge() {
+            if ((swipe() & 16) == 0) {
+                return true;
+            }
+            int[] here = new int[2];
+            getLocationOnScreen(here);
+            float at = (dir & 3) != 0 ? startX - here[0] : startY - here[1];
+            float size = (dir & 3) != 0 ? getWidth() : getHeight();
+            return ((dir & (2 | 8)) != 0 ? at : size - at) < px(28);
+        }
+
+        /** Reports whether something in g, where the touch began, wants to scroll that way. */
+        private boolean scrolls(ViewGroup g, int dir) {
+            Rect r = new Rect();
+            for (int i = g.getChildCount() - 1; i >= 0; i--) {
+                View v = g.getChildAt(i);
+                if (!(v instanceof ViewGroup)) {
+                    continue;
+                }
+                int[] at = new int[2];
+                v.getLocationOnScreen(at);
+                r.set(at[0], at[1], at[0] + v.getWidth(), at[1] + v.getHeight());
+                if (!r.contains((int) startX, (int) startY)) {
+                    continue;
+                }
+                if (v instanceof ScrollView && (dir == 8 && v.canScrollVertically(-1) || dir == 4 && v.canScrollVertically(1))
+                        || v instanceof HorizontalScrollView
+                                && (dir == 2 && v.canScrollHorizontally(-1) || dir == 1 && v.canScrollHorizontally(1))
+                        || scrolls((ViewGroup) v, dir)) {
+                    return true;
+                }
+            }
+            return false;
         }
     }
 }
