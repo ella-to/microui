@@ -1,5 +1,7 @@
 package microui
 
+import "time"
+
 // Insets are distances from the four edges of a surface.
 type Insets struct {
 	Top, Right, Bottom, Left int
@@ -54,6 +56,18 @@ func (c *Context) EndScreen() { c.EndWindow() }
 // while something is animating. Renderers that redraw continuously (the
 // terminal) ignore it; those that only redraw on demand honor it.
 func (c *Context) RequestFrame() { c.frameWanted = true }
+
+// RequestFrameAfter asks for a frame no later than d from now.
+func (c *Context) RequestFrameAfter(d time.Duration) {
+	d = max(d, time.Millisecond)
+	if c.frameAfter == 0 || d < c.frameAfter {
+		c.frameAfter = d
+	}
+}
+
+// FrameAfter returns the shortest time RequestFrameAfter was given during
+// this frame, or 0 if it was not called.
+func (c *Context) FrameAfter() time.Duration { return c.frameAfter }
 
 // FrameRequested reports whether RequestFrame was called during this frame.
 func (c *Context) FrameRequested() bool { return c.frameWanted }

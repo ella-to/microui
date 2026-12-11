@@ -241,6 +241,7 @@ func (c *Context) beginView(id ID, r Rect, v *View) Result {
 	}
 	c.viewStack = append(c.viewStack, s)
 	c.pushLayout(Rect{X: r.X + s.pad, Y: r.Y + s.pad, W: max(r.W-s.pad*2, 0), H: max(r.H-s.pad*2, 0)}, Vec2{})
+	c.layoutRowSingle(-1, 0)
 	return res
 }
 

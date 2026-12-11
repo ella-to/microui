@@ -363,6 +363,8 @@ type Style struct {
 	// LineSpacing is the gap between the lines of wrapped Text. 0 means the
 	// same as Spacing, like microui; a negative value means none.
 	LineSpacing int
+	// TitleFont is the font of navigation bars' titles; nil is Font.
+	TitleFont Font
 	// IconSize is how large icons are in buttons and cells with room to
 	// spare; 0 is as large as fits.
 	IconSize int

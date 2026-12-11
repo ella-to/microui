@@ -77,6 +77,15 @@ type Context struct {
 	// renderer.Connect sets it. Call Copy rather than this.
 	SetClipboard func(text string)
 
+	// SetURL shows path as a browser's address, delta screens further on (or
+	// back, if negative) in its history; nil if there is no browser.
+	// renderer.Connect sets it.
+	SetURL func(path string, delta int)
+
+	// Background is the color of the surface, as far as it is known.
+	// renderer.Run sets it.
+	Background Color
+
 	// Widgets is the set of controls the renderer realizes as native widgets.
 	// renderer.Connect sets it; the zero value draws everything.
 	Widgets WidgetSet
@@ -140,6 +149,17 @@ type Context struct {
 	edits        []widgetEdit // text fields' new values
 	gestures     []viewGesture
 
+	overlays     []overlay // open ones
+	overlayCount int       // how many there have been this frame
+	modal        *Container
+	covered      bool // the screen being drawn is behind another
+	backs        []backTarget
+	back         bool
+	toasts       []toast
+	frameAfter   time.Duration // 0 is none
+	url          string
+	urlSet       bool
+
 	viewStack []viewScope
 	views     map[ID]viewState
 	tweens    map[ID]tween
@@ -182,6 +202,9 @@ func (c *Context) Begin() {
 	c.widgets = c.widgets[:0]
 	c.widgetView = unclippedRect
 	c.frameWanted = false
+	c.frameAfter = 0
+	c.overlayCount, c.modal = 0, nil
+	c.backs = c.backs[:0]
 	c.scrollTarget = nil
 	c.hoverRoot = c.nextHoverRoot
 	c.nextHoverRoot = nil
@@ -193,6 +216,9 @@ func (c *Context) Begin() {
 // containers by z-index and stitches their command ranges together so that
 // Commands iterates them back-to-front.
 func (c *Context) End() {
+	if len(c.containerStack) == 0 {
+		c.drawToast()
+	}
 	switch {
 	case len(c.containerStack) != 0:
 		panic("microui: unbalanced container stack at End (missing EndWindow/EndPanel/EndPopup?)")
@@ -229,6 +255,8 @@ func (c *Context) End() {
 		c.BringToFront(c.nextHoverRoot)
 	}
 
+	c.goBack()
+
 	// reset input state
 	c.keyPressed = 0
 	c.inputText = ""
@@ -252,6 +280,8 @@ func (c *Context) End() {
 		}
 		c.rootList[j+1] = cnt
 	}
+
+	c.disableBehindModal()
 
 	// set root container jump commands: the first command jumps to the
 	// back-most container, each container's tail jumps to the next one, and
