@@ -5,7 +5,7 @@ globalThis.microuiHost = function () {
   "use strict";
 
   const VIEWPORT = 2, ACTION = 3, SCROLL = 4, MOVE = 5, DOWN = 6, UP = 7, SCROLLBAR = 8,
-    EDIT = 9, FOCUS = 10, GESTURE = 11, BACK = 12, URL_IS = 13, SLIDE = 14;
+    EDIT = 9, FOCUS = 10, GESTURE = 11, BACK = 12, URL_IS = 13, SLIDE = 14, KEYBOARD = 15;
   const GROUP = 1, CLIP = 2, SCROLLER = 3, BUTTON = 4, BOX = 5, TEXT = 6, ICON = 7,
     FIELD = 8, AREA = 9, VIEW = 10, IMAGE = 11,
     SLIDER = 12, DATE = 13;
@@ -674,9 +674,10 @@ globalThis.microuiHost = function () {
     const vv = window.visualViewport;
     const keyboard = vv && vv.scale === 1 ? Math.max(window.innerHeight - vv.height - vv.offsetTop, 0) : 0;
     send(VIEWPORT, 0, root.clientWidth, root.clientHeight,
-      n(p.paddingTop), n(p.paddingRight), Math.max(n(p.paddingBottom), keyboard), n(p.paddingLeft));
+      n(p.paddingTop), n(p.paddingRight), n(p.paddingBottom), n(p.paddingLeft));
     if (keyboard !== covered) {
       covered = keyboard;
+      send(KEYBOARD, 0, keyboard);
       // Once the layout has made room for it, show what is being typed in.
       if (keyboard) requestAnimationFrame(() => requestAnimationFrame(() => {
         const f = document.activeElement;

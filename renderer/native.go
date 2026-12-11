@@ -50,6 +50,8 @@ type Native struct {
 	safe  microui.Insets
 	bar   int // room scrollbars take
 
+	keyboard, corners int
+
 	// input waiting for a frame
 	queue   []nativeEvent
 	scrolls []nativeEvent
@@ -273,6 +275,8 @@ func (n *Native) Poll(ctx *microui.Context) bool {
 		return true
 	}
 	ctx.InputScrollbar(n.bar)
+	ctx.InputKeyboard(n.keyboard)
+	ctx.InputCorners(n.corners)
 	for _, e := range n.scrolls {
 		ctx.InputWidgetScroll(e.id, e.x, e.y)
 	}
@@ -366,6 +370,13 @@ func (n *Native) event(e host.Event) {
 		n.w, n.h = x, y
 		up := func(f float32) int { return int(math.Ceil(float64(f))) }
 		n.safe = microui.Insets{Top: up(e.C), Right: up(e.D), Bottom: up(e.E), Left: up(e.F)}
+	case host.Keyboard:
+		if n.keyboard = int(math.Round(float64(e.A))); n.w > 0 {
+			n.tick() // now, to move with it
+		}
+		return
+	case host.Corners:
+		n.corners = int(math.Round(float64(e.A)))
 	case host.Scrollbar:
 		n.bar = int(math.Ceil(float64(e.A)))
 	case host.Action:

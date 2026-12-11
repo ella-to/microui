@@ -87,6 +87,12 @@ const (
 	URL
 	// Slide: the slider in Slot moved to A, from 0 to 1.
 	Slide
+	// Keyboard: the on-screen keyboard covers A of the bottom of the surface.
+	// It is reported at every step of its coming and going, and the frame
+	// shown before the report returns.
+	Keyboard
+	// Corners: the surface's corners are round, with radius A.
+	Corners
 )
 
 // Event is something that happened on the platform, in layout units.

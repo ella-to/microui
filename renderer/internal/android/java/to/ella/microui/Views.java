@@ -438,6 +438,28 @@ final class Views {
             }
         }
 
+        private Object drag; // the Keyboard.Drag of a touch, on Android versions that have it
+
+        // Dragging down over the keyboard takes it along.
+        @Override
+        public boolean dispatchTouchEvent(MotionEvent e) {
+            if (Build.VERSION.SDK_INT >= 30) {
+                if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                    drag = new Keyboard.Drag(this);
+                }
+                if (drag != null && ((Keyboard.Drag) drag).handle(e)) {
+                    if (e.getActionMasked() == MotionEvent.ACTION_MOVE && ((Keyboard.Drag) drag).justBegan()) {
+                        MotionEvent cancel = MotionEvent.obtain(e);
+                        cancel.setAction(MotionEvent.ACTION_CANCEL);
+                        super.dispatchTouchEvent(cancel);
+                        cancel.recycle();
+                    }
+                    return true;
+                }
+            }
+            return super.dispatchTouchEvent(e);
+        }
+
         // Containers may nest, so let an inner list take the drags that start on it.
         @Override
         public boolean onInterceptTouchEvent(MotionEvent e) {
@@ -965,7 +987,7 @@ final class Views {
                 boolean composing = BaseInputConnection.getComposingSpanStart(getText()) >= 0;
                 getText().replace(a, was.length() - b, s, a, s.length() - b);
                 if (composing && hasFocus()) {
-                    Host.keyboard().restartInput(this); // it holds a word that is no more
+                    Host.inputMethod().restartInput(this); // it holds a word that is no more
                 }
             }
             showing = false;

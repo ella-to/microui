@@ -12,7 +12,7 @@ extern void muiGoEvent(int32_t kind, int32_t slot, float a, float b, float c, fl
 extern void muiGoEdit(int32_t slot, char *s, int n);
 extern void muiGoFrame(void);
 
-enum { EvViewport = 2, EvAction, EvScroll, EvMove, EvDown, EvUp, EvFocus = 10, EvGesture, EvSlide = 14 };
+enum { EvViewport = 2, EvAction, EvScroll, EvMove, EvDown, EvUp, EvFocus = 10, EvGesture, EvSlide = 14, EvKeyboard, EvCorners };
 enum { KindGroup = 1, KindClip, KindScroll, KindButton, KindBox, KindText, KindIcon, KindField, KindArea, KindView, KindImage, KindSlider, KindDate };
 enum { OpCreate = 1, OpRemove, OpMove, OpProps, OpBackground, OpForget, OpExit };
 enum {
@@ -349,6 +349,8 @@ static const CGFloat spinnerGap = 8;
   if ((self = [super initWithFrame:CGRectZero])) {
     self.delegate = self;
     self.delaysContentTouches = NO; // buttons react at once
+    // Dragging down over the keyboard takes it along.
+    self.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
     self.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
     self.content = [MUIBox new];
     [self addSubview:self.content];
@@ -1204,10 +1206,12 @@ void muiApply(const uint8_t *ops, int n) {
   arrived = [NSMutableArray new];
   changed = [NSMutableArray new];
   NSMutableArray<void (^)(void)> *leaving = [NSMutableArray new];
-  // No implicit animations: views are where the frame says, now.
-  [CATransaction begin];
-  [CATransaction setDisableActions:YES];
-  [UIView performWithoutAnimation:^{
+  // Views are where the frame says, now; unless this is part of an animation
+  // of UIKit's, such as the keyboard's, in which case they move with that.
+  // All but new ones: those would come flying in from the corner.
+  BOOL along = UIView.inheritedAnimationDuration > 0;
+  NSMutableIndexSet *new = [NSMutableIndexSet new];
+  void (^run)(void) = ^{
     Reader r = {ops, ops + n};
     while (r.p < r.end) {
       uint32_t w = u32(&r);
@@ -1216,6 +1220,7 @@ void muiApply(const uint8_t *ops, int n) {
         case OpCreate: {
           uint32_t k = u32(&r);
           UIView<MUIView> *v = create(slot, k & 255);
+          [new addIndex:slot];
           while (views.count <= slot) [views addObject:NSNull.null];
           views[slot] = v;
           [body(views[k >> 8]) addSubview:v];
@@ -1248,9 +1253,16 @@ void muiApply(const uint8_t *ops, int n) {
           else [parent bringSubviewToFront:v];
           break;
         }
-        case OpProps:
-          props(views[slot], u32(&r), &r);
+        case OpProps: {
+          uint32_t m = u32(&r);
+          if (along && ![new containsIndex:slot]) props(views[slot], m, &r);
+          else {
+            __block Reader in = r;
+            [UIView performWithoutAnimation:^{ props(views[slot], m, &in); }];
+            r = in;
+          }
           break;
+        }
         case OpBackground:
           setBackground(u32(&r));
           break;
@@ -1258,8 +1270,15 @@ void muiApply(const uint8_t *ops, int n) {
           [NSException raise:NSInternalInconsistencyException format:@"microui: bad batch"];
       }
     }
-  }];
-  [CATransaction commit];
+  };
+  if (along) {
+    run();
+  } else {
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    run();
+    [CATransaction commit];
+  }
   for (void (^leave)(void) in leaving) leave();
   for (MUIPane *p in arrived) [p arrive];
   for (MUIPane *p in changed)
@@ -1347,8 +1366,20 @@ void muiRequestFrame(void) {
 
 // ---- app ---------------------------------------------------------------------
 
+@interface MUIKeyboard : UIView
+@property(nonatomic, copy) void (^moved)(void);
+@end
+
+@implementation MUIKeyboard
+- (void)layoutSubviews {
+  [super layoutSubviews];
+  self.moved();
+}
+@end
+
 @interface MUIController : UIViewController <UIGestureRecognizerDelegate>
 @property(nonatomic) CGFloat covered; // how much of the bottom the keyboard covers
+@property(nonatomic) MUIKeyboard *keyboard;
 @end
 
 @implementation MUIController
@@ -1356,10 +1387,25 @@ void muiRequestFrame(void) {
 
 - (void)viewDidLoad {
   [super viewDidLoad];
-  [NSNotificationCenter.defaultCenter addObserver:self
-                                         selector:@selector(keyboard:)
-                                             name:UIKeyboardWillChangeFrameNotification
-                                           object:nil];
+  // A view that is always just as tall as the keyboard. UIKit lays it out at
+  // every step of a finger dragging the keyboard, and within the animation
+  // in which it comes or goes.
+  MUIKeyboard *k = [MUIKeyboard new];
+  k.hidden = YES;
+  k.translatesAutoresizingMaskIntoConstraints = NO;
+  __weak MUIController *me = self;
+  k.moved = ^{ [me keyboardMoved]; };
+  self.keyboard = k;
+  [root insertSubview:k atIndex:0];
+  UIKeyboardLayoutGuide *guide = root.keyboardLayoutGuide;
+  // A drag takes hold of the keyboard as of a text field's height above it.
+  if (@available(iOS 17.0, *)) guide.keyboardDismissPadding = 56;
+  [NSLayoutConstraint activateConstraints:@[
+    [k.topAnchor constraintEqualToAnchor:guide.topAnchor],
+    [k.bottomAnchor constraintEqualToAnchor:root.bottomAnchor],
+    [k.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
+    [k.widthAnchor constraintEqualToConstant:1],
+  ]];
   // A tap on nothing in particular puts the keyboard away.
   UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped)];
   tap.cancelsTouchesInView = NO;
@@ -1375,16 +1421,15 @@ void muiRequestFrame(void) {
 
 - (void)tapped { [root endEditing:YES]; }
 
-- (void)keyboard:(NSNotification *)n {
-  CGRect k = [n.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
-  k = [root convertRect:k fromCoordinateSpace:root.window.screen.coordinateSpace];
-  CGFloat covered = MAX(CGRectGetMaxY(root.bounds) - MAX(k.origin.y, 0), 0);
-  // One floating or moved off the bottom covers nothing in particular.
-  if (CGRectGetMaxY(k) < CGRectGetMaxY(root.bounds) - 1) covered = 0;
-  if (covered == self.covered) return;
-  self.covered = covered;
-  [self viewport];
-  if (covered > 0) reveal();
+- (void)keyboardMoved {
+  CGFloat h = root.bounds.size.height - self.keyboard.frame.origin.y;
+  // Away, it is where what is not safe begins.
+  if (h <= root.safeAreaInsets.bottom + 0.5) h = 0;
+  if (h == self.covered) return;
+  BOOL came = self.covered == 0;
+  self.covered = h;
+  muiGoEvent(EvKeyboard, 0, h, 0, 0, 0, 0, 0);
+  if (came) dispatch_async(dispatch_get_main_queue(), ^{ reveal(); });
 }
 
 - (void)viewDidLayoutSubviews {
@@ -1395,7 +1440,12 @@ void muiRequestFrame(void) {
 - (void)viewport {
   CGSize s = self.view.bounds.size;
   UIEdgeInsets i = self.view.safeAreaInsets;
-  muiGoEvent(EvViewport, 0, s.width, s.height, i.top, i.right, MAX(i.bottom, self.covered), i.left);
+  muiGoEvent(EvViewport, 0, s.width, s.height, i.top, i.right, i.bottom, i.left);
+  if (@available(iOS 26.0, *)) {
+    // What corners a view in those of the screen would have to have.
+    root.cornerConfiguration = [UICornerConfiguration configurationWithUniformRadius:[UICornerRadius containerConcentricRadius]];
+    muiGoEvent(EvCorners, 0, [root effectiveRadiusForCorner:UIRectCornerTopLeft], 0, 0, 0, 0, 0);
+  }
   muiGoFrame(); // in time for this layout, so rotating never shows a stale one
 }
 

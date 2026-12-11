@@ -18,6 +18,7 @@ import android.util.Log;
 import android.util.LruCache;
 import android.util.SparseArray;
 import android.view.Choreographer;
+import android.view.RoundedCorner;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -47,7 +48,7 @@ import java.util.regex.Pattern;
  */
 final class Host {
     static final int EV_ATTACH = 1, EV_VIEWPORT = 2, EV_ACTION = 3, EV_SCROLL = 4;
-    static final int EV_MOVE = 5, EV_DOWN = 6, EV_UP = 7, EV_FOCUS = 10, EV_GESTURE = 11, EV_SLIDE = 14;
+    static final int EV_MOVE = 5, EV_DOWN = 6, EV_UP = 7, EV_FOCUS = 10, EV_GESTURE = 11, EV_SLIDE = 14, EV_KEYBOARD = 15, EV_CORNERS = 16;
 
     static final int KIND_SCROLL = 3, KIND_BUTTON = 4;
     static final int KIND_BOX = 5, KIND_TEXT = 6, KIND_ICON = 7;
@@ -118,8 +119,15 @@ final class Host {
                 (v, insets) -> {
                     ((Views.Surface) v).insets = insets;
                     viewport();
+                    corners(insets);
+                    if (Build.VERSION.SDK_INT >= 30 && !Keyboard.moving) {
+                        keyboard(Keyboard.height(insets));
+                    }
                     return insets;
                 });
+        if (Build.VERSION.SDK_INT >= 30) {
+            Keyboard.follow(surface);
+        }
         nativeStart();
         requestFrame();
     }
@@ -141,9 +149,7 @@ final class Host {
         if (in != null && Build.VERSION.SDK_INT >= 30) {
             android.graphics.Insets i =
                     in.getInsets(
-                            WindowInsets.Type.systemBars()
-                                    | WindowInsets.Type.displayCutout()
-                                    | WindowInsets.Type.ime());
+                            WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
             l = i.left;
             t = i.top;
             r = i.right;
@@ -154,17 +160,33 @@ final class Host {
             r = in.getSystemWindowInsetRight();
             b = in.getSystemWindowInsetBottom();
         }
-        if (b > covered) {
-            reveal = true; // the keyboard came up: keep what is typed in clear of it
-        }
-        covered = b;
         nativeEvent(
                 EV_VIEWPORT, 0, surface.getWidth() / density, surface.getHeight() / density,
                 t / density, r / density, b / density, l / density);
     }
 
-    private static int covered; // at the bottom, in pixels
+    private static int covered; // at the bottom, by the keyboard, in pixels
     private static boolean reveal;
+
+    /** Reports how much of the bottom of the surface the keyboard covers, in pixels. */
+    static void keyboard(int height) {
+        if (height == covered) {
+            return;
+        }
+        if (covered == 0) {
+            reveal = true; // it is coming up: keep what is typed in clear of it
+        }
+        covered = height;
+        nativeEvent(EV_KEYBOARD, 0, height / density, 0, 0, 0, 0, 0);
+    }
+
+    /** Reports the screen's corners. */
+    private static void corners(WindowInsets in) {
+        if (Build.VERSION.SDK_INT >= 31) {
+            RoundedCorner c = in.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT);
+            nativeEvent(EV_CORNERS, 0, c == null ? 0 : c.getRadius() / density, 0, 0, 0, 0, 0);
+        }
+    }
 
     /** Scrolls the focused field into view. */
     private static void reveal() {
@@ -353,7 +375,7 @@ final class Host {
      */
     static Views.Field focusOn, focusOff;
 
-    static InputMethodManager keyboard() {
+    static InputMethodManager inputMethod() {
         return (InputMethodManager) activity.getSystemService(Context.INPUT_METHOD_SERVICE);
     }
 
@@ -362,7 +384,7 @@ final class Host {
         focusOn = focusOff = null;
         if (on != null) {
             on.requestFocus();
-            keyboard().showSoftInput(on, 0);
+            inputMethod().showSoftInput(on, 0);
         } else if (off != null) {
             leaveField();
         }
@@ -372,7 +394,7 @@ final class Host {
     static void leaveField() {
         if (surface.findFocus() instanceof Views.Field) {
             surface.requestFocus();
-            keyboard().hideSoftInputFromWindow(surface.getWindowToken(), 0);
+            inputMethod().hideSoftInputFromWindow(surface.getWindowToken(), 0);
         }
     }
 
