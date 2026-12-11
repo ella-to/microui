@@ -457,11 +457,11 @@ func TestPopupFromNativeScrollOpensAtPointer(t *testing.T) {
 	}
 }
 
-// idForTest finds the pool id of a container.
+// idForTest finds the id of a container.
 func (cnt *Container) idForTest(c *Context) ID {
-	for i := range c.containers {
-		if &c.containers[i] == cnt {
-			return c.containerPool[i].id
+	for id, x := range c.containers {
+		if x == cnt {
+			return id
 		}
 	}
 	return 0

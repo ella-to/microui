@@ -527,10 +527,9 @@ func (c *Context) NumberEx[T Number](value *T, step T, format string, opt Option
 // (istreenode=true). It returns ResActive when expanded.
 func (c *Context) header(label string, istreenode bool, opt Option) Result {
 	id := c.getIDString(label)
-	idx := poolGet(c.treenodePool[:], id)
+	_, active := c.treenodes[id]
 	c.layoutRowSingle(-1, max(c.Style.HeaderHeight, 0))
 
-	active := idx >= 0
 	expanded := active
 	if opt.has(OptExpanded) {
 		expanded = !active
@@ -545,15 +544,13 @@ func (c *Context) header(label string, istreenode bool, opt Option) Result {
 		active = !active
 	}
 
-	// update pool ref
-	if idx >= 0 {
-		if active {
-			c.poolUpdate(c.treenodePool[:], idx)
-		} else {
-			c.treenodePool[idx] = poolItem{}
+	if active {
+		if len(c.treenodes) >= maxTreenodes {
+			evictOldest(c.treenodes, c.frame, func(used int) int { return used })
 		}
-	} else if active {
-		c.poolInit(c.treenodePool[:], id)
+		c.treenodes[id] = c.frame
+	} else {
+		delete(c.treenodes, id)
 	}
 
 	// draw

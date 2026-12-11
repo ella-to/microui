@@ -21,6 +21,8 @@ type Container struct {
 	// when it acts as a root container during a frame; -1 means "not a root".
 	head, tail int
 
+	used int // the frame it last was
+
 	// widget is this frame's indices of the container's body and (for
 	// windows) outer group in Context.widgets.
 	widget, group int
@@ -58,13 +60,6 @@ type numFmtEntry struct {
 }
 
 const numFmtCacheSize = 32
-
-// poolItem is a slot in a retained-state pool, keyed by id and aged by the
-// frame it was last touched.
-type poolItem struct {
-	id         ID
-	lastUpdate int
-}
 
 // Context holds all state for a microui instance. Create one with New, set the
 // TextWidth and TextHeight callbacks, then drive it with Begin / controls / End
@@ -117,11 +112,10 @@ type Context struct {
 	idStack        []ID
 	layoutStack    []layout
 
-	// retained-state pools (fixed size, LRU reclaimed)
-	containerPool [containerPoolSize]poolItem
-	containers    [containerPoolSize]Container
-	treenodePool  [treenodePoolSize]poolItem
-	numFmtCache   [numFmtCacheSize]numFmtEntry
+	// retained state
+	containers  map[ID]*Container
+	treenodes   map[ID]int // expanded ones, and the frame each was last seen
+	numFmtCache [numFmtCacheSize]numFmtEntry
 
 	// input state
 	mousePos     Vec2
@@ -154,7 +148,7 @@ type Context struct {
 
 // New allocates and initializes a Context with the default style.
 func New() *Context {
-	c := &Context{}
+	c := &Context{containers: map[ID]*Container{}, treenodes: map[ID]int{}}
 	c.DrawFrame = defaultDrawFrame
 	c.style = DefaultStyle()
 	c.Style = &c.style
@@ -515,23 +509,23 @@ func (c *Context) GetCurrentContainer() *Container {
 	return c.containerStack[len(c.containerStack)-1]
 }
 
-// getContainer returns the retained container for id, allocating one from the
-// pool if needed. It returns nil for a closed container that has no live slot.
+// getContainer returns the retained container for id, creating it if
+// needed. It returns nil for a closed container that does not exist.
 func (c *Context) getContainer(id ID, opt Option) *Container {
-	// try to get existing container from pool
-	if idx := poolGet(c.containerPool[:], id); idx >= 0 {
-		if c.containers[idx].Open || !opt.has(OptClosed) {
-			c.poolUpdate(c.containerPool[:], idx)
+	if cnt := c.containers[id]; cnt != nil {
+		if cnt.Open || !opt.has(OptClosed) {
+			cnt.used = c.frame
 		}
-		return &c.containers[idx]
+		return cnt
 	}
 	if opt.has(OptClosed) {
 		return nil
 	}
-	// container not found in pool: init new container
-	idx := c.poolInit(c.containerPool[:], id)
-	cnt := &c.containers[idx]
-	*cnt = Container{Open: true, head: -1, tail: -1}
+	if len(c.containers) >= maxContainers {
+		evictOldest(c.containers, c.frame, func(cnt *Container) int { return cnt.used })
+	}
+	cnt := &Container{Open: true, head: -1, tail: -1, used: c.frame}
+	c.containers[id] = cnt
 	c.BringToFront(cnt)
 	return cnt
 }
@@ -549,37 +543,17 @@ func (c *Context) BringToFront(cnt *Container) {
 	cnt.ZIndex = c.lastZIndex
 }
 
-// ---- pools ------------------------------------------------------------------
-
-// poolInit claims the least-recently-updated slot for id and returns its index.
-func (c *Context) poolInit(items []poolItem, id ID) int {
-	n := -1
-	f := c.frame
-	for i := range items {
-		if items[i].lastUpdate < f {
-			f = items[i].lastUpdate
-			n = i
+// evictOldest forgets the entry of m that has gone unused for longest, unless
+// it is in use this frame.
+func evictOldest[V any](m map[ID]V, frame int, used func(V) int) {
+	var oldest ID
+	found := false
+	for id, v := range m {
+		if u := used(v); u < frame {
+			oldest, frame, found = id, u, true
 		}
 	}
-	if n < 0 {
-		panic("microui: retained-state pool exhausted (too many live windows/panels/tree nodes)")
+	if found {
+		delete(m, oldest)
 	}
-	items[n].id = id
-	c.poolUpdate(items, n)
-	return n
-}
-
-// poolGet returns the index of the slot holding id, or -1 if absent.
-func poolGet(items []poolItem, id ID) int {
-	for i := range items {
-		if items[i].id == id {
-			return i
-		}
-	}
-	return -1
-}
-
-// poolUpdate stamps slot idx with the current frame number.
-func (c *Context) poolUpdate(items []poolItem, idx int) {
-	items[idx].lastUpdate = c.frame
 }

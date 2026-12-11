@@ -37,13 +37,16 @@ package microui
 // Version is the version of rxi/microui this port tracks.
 const Version = "2.02"
 
-// Tunable pool sizes. Unlike microui these only bound retained state (windows,
-// panels, tree nodes); the command list and the various stacks grow as needed.
+// How much state is retained between frames (windows, panels, tree nodes)
+// before the longest unused is forgotten. Whatever a frame uses is kept,
+// however much that is.
 const (
-	containerPoolSize = 48
-	treenodePoolSize  = 48
-	maxWidths         = 16
+	maxContainers = 512
+	maxTreenodes  = 4096
 )
+
+// maxWidths is how many cells a layout row can have.
+const maxWidths = 16
 
 // Real is the numeric type microui uses internally for slider and number
 // values, matching microui's MU_REAL. The value controls are generic, so

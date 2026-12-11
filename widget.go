@@ -136,8 +136,8 @@ type widgetEdit struct {
 // InputWidgetScroll reports that the native scroll container id moved to
 // offset (x, y). Containers that no longer exist are ignored.
 func (c *Context) InputWidgetScroll(id ID, x, y int) {
-	if i := poolGet(c.containerPool[:], id); i >= 0 {
-		c.containers[i].Scroll = Vec2{X: x, Y: y}
+	if cnt := c.containers[id]; cnt != nil {
+		cnt.Scroll = Vec2{X: x, Y: y}
 	}
 }
 

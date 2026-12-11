@@ -382,3 +382,39 @@ func TestSliderClampAndChange(t *testing.T) {
 		t.Fatalf("slider did not clamp to high bound, got %v", v)
 	}
 }
+
+// TestManyContainers checks that no number of panels, all at once or over
+// time, exhausts anything.
+func TestManyContainers(t *testing.T) {
+	c := newTestCtx()
+	frame := func(from, n int) {
+		runFrame(c, func() {
+			if c.BeginWindow("w", Rect{W: 100, H: 100}).Active() {
+				for i := from; i < from+n; i++ {
+					c.PushID(i)
+					c.BeginPanel("p")
+					if c.BeginTreenodeEx("t", OptExpanded).Active() {
+						c.EndTreenode()
+					}
+					c.EndPanel()
+					c.PopID()
+				}
+				c.EndWindow()
+			}
+		})
+	}
+	frame(0, 2000)
+	frame(0, 2000)
+	for i := range 2000 {
+		frame(10000+i, 2)
+	}
+	if n := len(c.containers); n > 2001 {
+		t.Fatalf("%d containers retained", n)
+	}
+	// What is in use is never what is forgotten.
+	w := c.GetContainer("w")
+	frame(0, 1)
+	if c.GetContainer("w") != w {
+		t.Fatal("a window in use was forgotten")
+	}
+}
