@@ -5,10 +5,11 @@ globalThis.microuiHost = function () {
   "use strict";
 
   const VIEWPORT = 2, ACTION = 3, SCROLL = 4, MOVE = 5, DOWN = 6, UP = 7, SCROLLBAR = 8,
-    EDIT = 9, FOCUS = 10;
-  const CLIP = 2, SCROLLER = 3, BUTTON = 4, BOX = 5, TEXT = 6, ICON = 7,
-    FIELD = 8, AREA = 9;
-  const LOADING = 1, DISABLED = 2, PLATFORM = 4, CENTER = 8, RIGHT = 16, FOCUSED = 32;
+    EDIT = 9, FOCUS = 10, GESTURE = 11;
+  const GROUP = 1, CLIP = 2, SCROLLER = 3, BUTTON = 4, BOX = 5, TEXT = 6, ICON = 7,
+    FIELD = 8, AREA = 9, VIEW = 10;
+  const LOADING = 1, DISABLED = 2, PLATFORM = 4, CENTER = 8, RIGHT = 16, FOCUSED = 32,
+    INERT = 64, PRESSABLE = 128, LONG_PRESS = 256, CLIPPED = 512, SELECTED = 1024, SWIPE_SHIFT = 16;
   const NO_CORRECT = 1 << 16, PASSWORD = 1 << 17, READ_ONLY = 1 << 18, SELECT_ON_FOCUS = 1 << 19;
   // Attributes by the value of microui.Keyboard, ReturnKey, Caps and Autofill.
   const inputModes = ["text", "email", "url", "numeric", "decimal", "tel", "search"];
@@ -42,6 +43,9 @@ globalThis.microuiHost = function () {
 .mui-b.busy::before { content: ""; flex: none; width: 1.1em; height: 1.1em; border-radius: 50%;
   border: 2px solid currentColor; border-right-color: transparent;
   animation: mui-spin .8s linear infinite; }
+.mui-p { cursor: pointer; }
+.mui-p:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+.mui-p:active:not(:has(.mui-b:active, .mui-p:active)) { opacity: .7; }
 .mui-f { display: block; resize: none; -webkit-user-select: text; user-select: text; }
 .mui-f.themed { -webkit-appearance: none; appearance: none; outline: none;
   border: 0 solid var(--border); background: var(--fill); color: var(--ink);
@@ -191,6 +195,7 @@ globalThis.microuiHost = function () {
         v.el = document.createElement("div");
         if (kind === CLIP) name += " mui-c";
         if (kind === TEXT) name += " mui-t";
+        if (kind === VIEW) touchable(v);
     }
     v.el.setAttribute("class", name);
     v.body ||= v.el;
@@ -281,6 +286,171 @@ globalThis.microuiHost = function () {
     s.borderWidth = themed && v.bordered ? "1px" : "";
   }
 
+  // ---- views with an appearance ---------------------------------------------
+
+  const curves = ["cubic-bezier(.2,.8,.2,1)", "cubic-bezier(.45,0,.55,1)", "linear", "cubic-bezier(.34,1.4,.64,1)"];
+  const roles = ["", "button", "checkbox", "switch", "tab", "heading", "img", "dialog"];
+  const FADE = 1, ZOOM = 2, LEFT = 4, RIGHT_EDGE = 8, TOP = 16, BOTTOM = 32, NEAR = 64;
+  const calm = matchMedia("(prefers-reduced-motion: reduce)");
+
+  const poseOf = (v) => v.pose || (v.pose = { alpha: 1, scale: 1, turn: 0, x: 0, y: 0 });
+
+  // transform returns a view's CSS transform, moved by (x, y) and scaled.
+  function transform(v, x = "0px", y = "0px", scale = 1) {
+    const p = poseOf(v), k = p.scale * scale;
+    const move = x === "0px" && y === "0px" ? "" : `translate(${x}, ${y}) `;
+    return move + (p.x || p.y ? `translate(${p.x}px, ${p.y}px) ` : "") +
+      (p.turn ? `rotate(${p.turn}deg) ` : "") + (k !== 1 ? `scale(${k})` : "");
+  }
+
+  // away returns how a view looks where an effect takes it.
+  function away(v, effect) {
+    const look = {};
+    if (calm.matches) effect &= FADE;
+    if (effect & FADE) look.opacity = 0;
+    const far = effect & NEAR ? "24px" : "100%", minus = effect & NEAR ? "-24px" : "-100%";
+    const x = effect & LEFT ? minus : effect & RIGHT_EDGE ? far : "0px";
+    const y = effect & TOP ? minus : effect & BOTTOM ? far : "0px";
+    if (effect & ~(FADE | NEAR)) look.transform = transform(v, x, y, effect & ZOOM ? 0.92 : 1) || "none";
+    return look;
+  }
+
+  function enter(v) {
+    const m = v.motion;
+    if (!m?.enter) return;
+    v.el.animate([away(v, m.enter), {}], { duration: m.ms, easing: curves[m.curve] });
+  }
+
+  // exit plays a view's exit animation, if it has one, and removes it.
+  function exit(v, ms) {
+    const el = v.el, m = v.motion;
+    el.inert = true;
+    el.style.pointerEvents = "none";
+    if (m?.exit) el.animate([{}, away(v, m.exit)], { duration: m.ms, easing: curves[m.curve], fill: "forwards" });
+    setTimeout(() => el.remove(), ms);
+  }
+
+  function setPose(v) {
+    const p = poseOf(v), s = v.el.style;
+    s.opacity = p.alpha === 1 ? "" : p.alpha;
+    s.transform = transform(v);
+  }
+
+  function setMotion(v) {
+    const m = v.motion, t = m.change && !calm.matches ? `${m.ms}ms ${curves[m.curve]}` : "";
+    v.el.style.transition = t && ["left", "top", "width", "height", "transform", "opacity", "background-color"]
+      .map((p) => `${p} ${t}`).join(", ");
+  }
+
+  function setView(v, st) {
+    const el = v.el, press = !!(st & PRESSABLE), on = !!(st & SELECTED);
+    v.state = st;
+    v.swipe = st >>> SWIPE_SHIFT;
+    el.inert = !!(st & INERT);
+    el.style.overflow = st & CLIPPED ? "hidden" : "";
+    el.style.touchAction = v.swipe & 12 ? (v.swipe & 3 ? "none" : "pan-x") : v.swipe & 3 ? "pan-y" : "";
+    el.classList.toggle("mui-p", press);
+    if (press) el.tabIndex = 0; else el.removeAttribute("tabindex");
+    const role = roles[v.role || 0] || (press ? "button" : "");
+    if (role) el.setAttribute("role", role); else el.removeAttribute("role");
+    for (const a of ["aria-checked", "aria-selected", "aria-pressed"]) el.removeAttribute(a);
+    if (role === "checkbox" || role === "switch") el.setAttribute("aria-checked", on);
+    else if (role === "tab") el.setAttribute("aria-selected", on);
+    else if (on) el.setAttribute("aria-pressed", true);
+  }
+
+  // at returns where an event happened, in layout units.
+  function at(ev, el) {
+    const o = root.getBoundingClientRect(), r = el.getBoundingClientRect();
+    // One made by the keyboard has no position.
+    return ev.detail ? [ev.clientX - o.left, ev.clientY - o.top]
+      : [r.left + r.width / 2 - o.left, r.top + r.height / 2 - o.top];
+  }
+
+  // Makes a view respond to presses, long presses and swipes.
+  function touchable(v) {
+    const el = v.el;
+    let start = null, dragging = false, held = 0, swallow = false;
+    // Whatever was pressed is in this view and not in something in it that
+    // responds itself.
+    const mine = (ev) => ev.target.closest(".mui-b, .mui-f, .mui-p") === el || !ev.target.closest(".mui-b, .mui-f, .mui-p");
+    const press = (ev) => {
+      if (swallow) { swallow = false; return; }
+      if (!(v.state & PRESSABLE) || v.slot < 0 || !mine(ev)) return;
+      send(ACTION, v.slot, ...at(ev, el), ev.pointerType === "touch" ? 1 : 0);
+    };
+    el.addEventListener("click", press);
+    el.addEventListener("keydown", (ev) => {
+      if (ev.target !== el || (ev.key !== "Enter" && ev.key !== " ")) return;
+      ev.preventDefault();
+      press(ev);
+    });
+    el.addEventListener("contextmenu", (ev) => { if (v.state & LONG_PRESS) ev.preventDefault(); });
+    el.addEventListener("pointerdown", (ev) => {
+      swallow = false;
+      if (!ev.isPrimary || ev.button > 0 || ev.target.closest(".mui-f")) return;
+      start = { x: ev.clientX, y: ev.clientY, t: ev.timeStamp };
+      if (v.state & LONG_PRESS) held = setTimeout(() => {
+        start = null;
+        swallow = true;
+        if (v.slot >= 0) send(GESTURE, v.slot, 1);
+      }, 500);
+      const r = el.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top;
+      start.edges = v.swipe & 16 ? (x < 28 ? 2 : x > r.width - 28 ? 1 : 0) | (y < 28 ? 8 : y > r.height - 28 ? 4 : 0) : 15;
+    });
+    // blocked reports whether something in the view wants to scroll that way.
+    const blocked = (target, dir) => {
+      for (let e = target; e && e !== el; e = e.parentElement) {
+        if (dir === 8 && e.scrollTop > 0) return true;
+        if (dir === 4 && e.scrollTop < e.scrollHeight - e.clientHeight - 1) return true;
+        if (dir === 2 && e.scrollLeft > 0) return true;
+        if (dir === 1 && e.scrollLeft < e.scrollWidth - e.clientWidth - 1) return true;
+      }
+      return false;
+    };
+    const offset = (ev) => {
+      const dx = ev.clientX - start.x, dy = ev.clientY - start.y;
+      return start.dir & 3 ? [start.dir === 2 ? Math.max(dx, 0) : Math.min(dx, 0), 0]
+        : [0, start.dir === 8 ? Math.max(dy, 0) : Math.min(dy, 0)];
+    };
+    el.addEventListener("pointermove", (ev) => {
+      if (!start) return;
+      const dx = ev.clientX - start.x, dy = ev.clientY - start.y;
+      if (!dragging) {
+        if (Math.hypot(dx, dy) < 8) return;
+        clearTimeout(held);
+        const dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 2 : 1) : (dy > 0 ? 8 : 4);
+        if (!(v.swipe & start.edges & dir) || blocked(ev.target, dir)) { start = null; return; }
+        dragging = swallow = true;
+        start.dir = dir;
+        el.setPointerCapture(ev.pointerId);
+        el.style.transition = "none";
+      }
+      const [x, y] = offset(ev);
+      el.style.transform = transform(v, px(x), px(y));
+      ev.stopPropagation();
+    });
+    const end = (ev) => {
+      clearTimeout(held);
+      if (dragging) {
+        const [x, y] = offset(ev), far = Math.abs(x || y), ms = Math.max(ev.timeStamp - start.t, 1);
+        const size = start.dir & 3 ? el.clientWidth : el.clientHeight;
+        if (ev.type === "pointerup" && v.slot >= 0 && (far > Math.min(size * 0.35, 160) || (far > 24 && far / ms > 0.5)))
+          send(GESTURE, v.slot, start.dir << 1);
+        if (v.slot >= 0) { // not gone as a result: back it goes
+          el.style.transform = transform(v);
+          if (v.motion) setMotion(v); else el.style.transition = "";
+          el.animate([{ transform: transform(v, px(x), px(y)) }, {}], { duration: 220, easing: curves[0] });
+        }
+        ev.stopPropagation();
+      }
+      start = null;
+      dragging = false;
+    };
+    el.addEventListener("pointerup", end);
+    el.addEventListener("pointercancel", end);
+  }
+
   // ---- batches ------------------------------------------------------------
 
   function apply(bytes, length) {
@@ -298,6 +468,8 @@ globalThis.microuiHost = function () {
       const rgb = `${(c >> 16) & 255},${(c >> 8) & 255},${c & 255}`;
       return a === 255 ? `rgb(${rgb})` : `rgba(${rgb},${a / 255})`;
     };
+    const f32 = () => { const v = dv.getFloat32(p, true); p += 4; return v; };
+    const entering = [];
     while (p < length) {
       const w = u32(), slot = w >>> 8;
       switch (w & 255) {
@@ -306,8 +478,18 @@ globalThis.microuiHost = function () {
           views[slot] = v;
           v.parent = views[k >>> 8].body;
           v.parent.append(v.el);
+          if (v.kind === VIEW) entering.push(v);
           break;
         }
+        case 6: // forget
+          views[slot].slot = -1;
+          views[slot] = undefined;
+          break;
+        case 7: // exit
+          views[slot].slot = -1;
+          exit(views[slot], u32());
+          views[slot] = undefined;
+          break;
         case 2: // remove
           views[slot].slot = -1; // first: removing it can blur it
           views[slot].el.remove();
@@ -332,6 +514,7 @@ globalThis.microuiHost = function () {
         default: throw new Error("microui: bad batch");
       }
     }
+    for (const v of entering) if (v.slot >= 0) enter(v);
     if (focusOn) focusOn.el.focus();
     else if (focusOff) focusOff.el.blur();
     focusOn = focusOff = null;
@@ -340,7 +523,6 @@ globalThis.microuiHost = function () {
       const s = v.el.style;
       if (m & 1) {
         const x = i32(), y = i32(), w = i32(), h = i32();
-        s.transform = "";
         s.left = px(x); s.top = px(y); s.width = px(w); s.height = px(h);
         if (v.kind === TEXT) s.lineHeight = px(h);
         if (v.kind === SCROLLER) { v.width = w; overflow(v); }
@@ -370,7 +552,13 @@ globalThis.microuiHost = function () {
         else if (v.kind === BUTTON || isField(v)) s.setProperty("--ink", c);
         else s.color = c;
       }
-      if (m & 32) {
+      if (m & 32 && v.kind === VIEW) {
+        s.backgroundColor = color();
+        p += 8; // how it looks hovered and pressed, which is its own affair
+        const c = color();
+        s.outline = c.endsWith(",0)") ? "" : `1px solid ${c}`;
+        s.outlineOffset = "-1px";
+      } else if (m & 32) {
         s.setProperty("--fill", color());
         s.setProperty("--hover", color());
         s.setProperty("--press", color());
@@ -398,9 +586,27 @@ globalThis.microuiHost = function () {
         if (v.el.scrollTop !== y) v.el.scrollTop = y;
       }
       if (m & 2048) v.pad = i32();
-      if (m & 4096) v.el.placeholder = str();
-      if (m & 8192) setTraits(v, u32());
+      if (m & 4096) {
+        const s = str();
+        if (v.kind !== VIEW) v.el.placeholder = s;
+        else if (s) v.el.setAttribute("aria-label", s);
+        else v.el.removeAttribute("aria-label");
+      }
+      if (m & 8192) {
+        if (v.kind === VIEW) v.role = u32(); else setTraits(v, u32());
+      }
       if (m & 16384) { s.setProperty("--accent", color()); s.setProperty("--select", color()); }
+      if (m & 32768) { const n = u32(); s.boxShadow = n ? `0 ${n / 3}px ${n}px rgba(0, 0, 0, .35)` : ""; }
+      if (m & 65536) { v.pose = { alpha: f32(), scale: f32(), turn: f32(), x: i32(), y: i32() }; setPose(v); }
+      if (m & 131072) {
+        const w = u32();
+        v.motion = { enter: w & 255, exit: (w >> 8) & 255, curve: (w >> 16) & 255, change: w >>> 24, ms: u32() };
+        if (calm.matches) v.motion.ms = Math.min(v.motion.ms, 150);
+        // Not while this batch is still setting it up.
+        if (entering.includes(v)) requestAnimationFrame(() => setMotion(v)); else setMotion(v);
+      }
+      if (m & 128 && v.kind === GROUP) v.el.inert = !!(state & INERT);
+      if (m & (128 | 8192) && v.kind === VIEW) setView(v, state);
       if (m & (8 | 64 | 128 | 2048)) {
         v.state = state;
         if (v.kind === BUTTON) setState(v, state);
@@ -446,7 +652,7 @@ globalThis.microuiHost = function () {
     const pointer = (kind) => (ev) => {
       if (!ev.isPrimary || (kind !== MOVE && ev.button > 0)) return;
       // Native buttons and fields handle presses themselves.
-      if (kind === DOWN && ev.target.closest?.(".mui-b, .mui-f")) return;
+      if (kind === DOWN && ev.target.closest?.(".mui-b, .mui-f, .mui-p")) return;
       const o = root.getBoundingClientRect();
       send(kind, 0, ev.clientX - o.left, ev.clientY - o.top, ev.pointerType === "touch" ? 1 : 0);
     };
