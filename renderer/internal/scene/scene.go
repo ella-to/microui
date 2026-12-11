@@ -11,6 +11,7 @@ package scene
 
 import (
 	"encoding/binary"
+	"hash/maphash"
 	"math"
 	"slices"
 
@@ -209,7 +210,7 @@ type Differ struct {
 	out []byte
 
 	// scratch for rematch
-	byKey   map[matchKey]int32
+	byKey   keyTable
 	chain   []int32 // next prev node with the same key, or -1
 	claimed []bool
 	linger  []int32 // how long what is gone stays on screen
@@ -529,9 +530,6 @@ type matchKey struct {
 
 // rematch diffs frames whose structure differs.
 func (d *Differ) rematch() {
-	if d.byKey == nil {
-		d.byKey = make(map[matchKey]int32)
-	}
 	d.claimed = append(d.claimed[:0], make([]bool, len(d.prev))...)
 
 	// Pass 1: controls and containers match by identity, text by content. A
@@ -632,7 +630,7 @@ func (d *Differ) rematch() {
 		d.props(n, kindProps[n.kind])
 	}
 	d.reorder()
-	clear(d.byKey) // do not keep last frame's strings alive
+	d.byKey.forget() // do not keep last frame's strings alive
 }
 
 // slotOf returns the slot of node i of nodes, or 0 (the surface) for -1.
@@ -646,7 +644,8 @@ func slotOf(nodes []node, i int32) int32 {
 // index fills byKey with the unclaimed previous nodes that key accepts. Nodes
 // with equal keys are chained in order.
 func (d *Differ) index(key func(*node) (matchKey, bool)) {
-	clear(d.byKey)
+	t := &d.byKey
+	t.reset(len(d.prev))
 	d.chain = append(d.chain[:0], make([]int32, len(d.prev))...)
 	for i := len(d.prev) - 1; i >= 0; i-- {
 		if d.claimed[i] {
@@ -656,24 +655,82 @@ func (d *Differ) index(key func(*node) (matchKey, bool)) {
 		if !ok {
 			continue
 		}
-		next, dup := d.byKey[k]
-		if !dup {
-			next = -1
-		}
-		d.chain[i] = next
-		d.byKey[k] = int32(i)
+		e := t.find(k, true)
+		d.chain[i] = e.head // -1 if it is new
+		e.head = int32(i)
 	}
 }
 
 // claim takes the first unclaimed previous node with key k.
 func (d *Differ) claim(k matchKey) (int32, bool) {
-	i, ok := d.byKey[k]
-	if !ok || i < 0 {
+	e := d.byKey.find(k, false)
+	if e == nil || e.head < 0 {
 		return 0, false
 	}
+	i := e.head
 	d.claimed[i] = true
-	d.byKey[k] = d.chain[i]
+	e.head = d.chain[i]
 	return i, true
+}
+
+// keyTable is a hash table from matchKeys to the first of a chain of nodes,
+// kept in slices that are reused from frame to frame. Each key is hashed
+// once per lookup, and its text, if any, only then.
+type keyTable struct {
+	entries []keyEntry // a power of two of them
+	seed    maphash.Seed
+	seeded  bool
+}
+
+type keyEntry struct {
+	key  matchKey
+	hash uint64
+	head int32 // the first unclaimed node with the key, or -1 if none is left
+	used bool
+}
+
+// reset empties the table, making room for n keys.
+func (t *keyTable) reset(n int) {
+	if !t.seeded {
+		t.seed, t.seeded = maphash.MakeSeed(), true
+	}
+	size := 16
+	for size < n*2 {
+		size *= 2
+	}
+	if len(t.entries) < size {
+		t.entries = make([]keyEntry, size)
+		return
+	}
+	clear(t.entries)
+}
+
+// forget lets go of the keys' strings.
+func (t *keyTable) forget() { clear(t.entries) }
+
+// find returns k's entry, adding it with no nodes if add is set, or nil.
+func (t *keyTable) find(k matchKey, add bool) *keyEntry {
+	h := uint64(uint32(k.parent))<<32 | uint64(k.id)
+	h ^= uint64(k.kind) << 59
+	if k.text != "" {
+		h ^= maphash.String(t.seed, k.text)
+	}
+	h *= 0x9e3779b97f4a7c15
+	h ^= h >> 29
+	mask := len(t.entries) - 1
+	for i := int(h) & mask; ; i = (i + 1) & mask {
+		e := &t.entries[i]
+		if !e.used {
+			if !add {
+				return nil
+			}
+			*e = keyEntry{key: k, hash: h, head: -1, used: true}
+			return e
+		}
+		if e.hash == h && e.key == k {
+			return e
+		}
+	}
 }
 
 // alloc returns an unused slot.

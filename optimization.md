@@ -14,6 +14,8 @@ that someone who has not seen the investigation can pick it up.
 | C3, benchmark | Fixed | `BenchmarkChat` measured the test's own `Text` call | |
 | C3, step 1 | Done | `MeasureText` 28.4 µs, `Chat` 42.4 µs | 18.8 µs (−34%), 33.6 µs (−21%) |
 | C3, step 2 | **NO** | New `Rows` for rows of differing heights would change the public API | |
+| C4 | **NO** | `Command` and `Commands()` are public; making them cheaper changes their types or field order | |
+| S1, step 2 | Done | `Scroll` 29.8 µs | 19.2 µs (−36%); `Idle` unchanged; batches byte-for-byte the same |
 
 ## Read this first
 
