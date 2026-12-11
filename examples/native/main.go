@@ -10,7 +10,12 @@
 package main
 
 import (
+	"bytes"
+	"image"
+	"image/color"
+	"image/png"
 	"log"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -26,8 +31,9 @@ type app struct {
 	saved  chan struct{} // signalled by the goroutine doing the saving
 	status string
 
-	form form
-	anim animState
+	form  form
+	anim  animState
+	liked bool
 
 	platform   bool           // use the platform's own look
 	opened     int            // last list row opened
@@ -77,6 +83,7 @@ func (a *app) ui(ctx *microui.Context) {
 	a.buttons(ctx)
 	a.input(ctx)
 	a.animation(ctx)
+	a.pictures(ctx)
 	a.layout(ctx)
 	a.list(ctx)
 }
@@ -320,6 +327,56 @@ func (a *app) animation(ctx *microui.Context) {
 		s.rows = append([]string{"Swipe me " + strconv.Itoa(s.next)}, s.rows...)
 	}
 	ctx.Label(s.note)
+}
+
+// gradient is an image made here; an app would embed or download its own.
+var gradient = func() *microui.Image {
+	m := image.NewRGBA(image.Rect(0, 0, 256, 160))
+	for y := range 160 {
+		for x := range 256 {
+			m.Set(x, y, color.RGBA{uint8(x), uint8(80 + y/2), uint8(255 - x/2), 255})
+		}
+	}
+	var b bytes.Buffer
+	if err := png.Encode(&b, m); err != nil {
+		panic(err)
+	}
+	img, err := microui.NewImage(b.Bytes())
+	if err != nil {
+		panic(err)
+	}
+	return img
+}()
+
+func (a *app) pictures(ctx *microui.Context) {
+	heading(ctx, sectionFont, "IMAGES AND ICONS")
+	unit := ctx.Style.Size.Y + 2*ctx.Style.Padding
+	ctx.LayoutRow([]int{microui.Fr(1), microui.Fr(1), microui.Fr(1)}, 2*unit)
+	radius := ctx.Style.Radius
+	ctx.Image(gradient, microui.Picture{Radius: radius, Label: "Cover"})
+	ctx.Image(gradient, microui.Picture{Radius: radius, Fit: microui.FitContain, Label: "Contain"})
+	ctx.Image(microui.ImageURL("https://go.dev/blog/go-brand/Go-Logo/PNG/Go-Logo_Blue.png"),
+		microui.Picture{Fit: microui.FitContain, Label: "The Go logo, from the web"})
+
+	ctx.LayoutRow([]int{microui.Fr(1), microui.Fr(1), unit, unit}, 0)
+	ctx.ButtonEx("Share", microui.IconShare, microui.OptAlignCenter)
+	ctx.ButtonEx("Delete", microui.IconTrash, microui.OptAlignCenter|microui.OptNoInteract)
+	ctx.ButtonEx("", microui.IconPlus, microui.OptAlignCenter)
+	heart := microui.IconHeart
+	if a.liked {
+		heart = microui.IconHeartSolid
+	}
+	ctx.PushID("like")
+	if ctx.ButtonEx("", heart, microui.OptAlignCenter|microui.OptNoFrame).Submitted() {
+		a.liked = !a.liked
+	}
+	ctx.PopID()
+
+	const perRow = 9
+	ctx.LayoutRow(slices.Repeat([]int{microui.Fr(1)}, perRow), unit/4*3)
+	for icon := microui.IconClose; icon < microui.IconMax; icon++ {
+		ctx.Icon(icon)
+	}
 }
 
 // cell draws the next layout cell as a tile showing its width.
