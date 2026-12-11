@@ -101,6 +101,33 @@ func (c *Context) MeasureText(s string, width int) Vec2 {
 	if st.LineSpacing != 0 {
 		gap = max(st.LineSpacing, 0)
 	}
+	key := sizeKey{textKey{s, width, font, c.textScale}, gap}
+	if size, ok := c.sizes[key]; ok {
+		return size
+	}
+	if c.sizes == nil || len(c.sizes) >= 4096 {
+		c.sizes = map[sizeKey]Vec2{}
+	}
+	size := c.measureText(s, width, gap)
+	c.sizes[key] = size
+	return size
+}
+
+// textKey is what how text is laid out depends on.
+type textKey struct {
+	text  string
+	width int
+	font  Font
+	scale float64
+}
+
+type sizeKey struct {
+	textKey
+	gap int
+}
+
+func (c *Context) measureText(s string, width, gap int) Vec2 {
+	font := c.Style.Font
 	lines, widest := 0, 0
 	space := c.TextWidth(font, " ")
 	for start := 0; start <= len(s); {

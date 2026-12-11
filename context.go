@@ -177,7 +177,8 @@ type Context struct {
 	views     map[ID]viewState
 	tweens    map[ID]tween
 	opens     map[ID]*bool // Selects whose menus are
-	cuts      map[ellipsisKey]string
+	cuts      map[textKey]string
+	sizes     map[sizeKey]Vec2
 
 	textLines []textLine // scratch for wrapText
 

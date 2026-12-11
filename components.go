@@ -376,19 +376,13 @@ func (c *Context) EndRefresh() {
 
 // ---- text that does not fit ----------------------------------------------------------
 
-type ellipsisKey struct {
-	text  string
-	width int
-	font  Font
-}
-
 // ellipsis returns s, or as much of it as fits width followed by "…".
 func (c *Context) ellipsis(s string, width int) string {
 	font := c.Style.Font
 	if s == "" || c.TextWidth(font, s) <= width {
 		return s
 	}
-	key := ellipsisKey{s, width, font}
+	key := textKey{s, width, font, c.textScale}
 	if cut, ok := c.cuts[key]; ok {
 		return cut
 	}
@@ -407,7 +401,7 @@ func (c *Context) ellipsis(s string, width int) string {
 		cut = s[:runeOffset(s, lo)] + "…"
 	}
 	if c.cuts == nil || len(c.cuts) > 1024 {
-		c.cuts = map[ellipsisKey]string{}
+		c.cuts = map[textKey]string{}
 	}
 	c.cuts[key] = cut
 	return cut
