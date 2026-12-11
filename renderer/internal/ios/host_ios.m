@@ -578,7 +578,7 @@ static void buzz(UIImpactFeedbackStyle how) {
 
 // Without a label, it is called what is written in it.
 - (NSString *)accessibilityLabel {
-  if (self.label.length) return self.label;
+  if (self.label.length || !self.isAccessibilityElement) return self.label;
   NSMutableArray *words = [NSMutableArray new];
   NSMutableArray<UIView *> *todo = [self.subviews mutableCopy];
   while (todo.count) {
