@@ -12,9 +12,9 @@ extern void muiGoEvent(int32_t kind, int32_t slot, float a, float b, float c, fl
 extern void muiGoEdit(int32_t slot, char *s, int n);
 extern void muiGoFrame(void);
 
-enum { EvViewport = 2, EvAction, EvScroll, EvMove, EvDown, EvUp, EvFocus = 10 };
-enum { KindGroup = 1, KindClip, KindScroll, KindButton, KindBox, KindText, KindIcon, KindField, KindArea };
-enum { OpCreate = 1, OpRemove, OpMove, OpProps, OpBackground };
+enum { EvViewport = 2, EvAction, EvScroll, EvMove, EvDown, EvUp, EvFocus = 10, EvGesture };
+enum { KindGroup = 1, KindClip, KindScroll, KindButton, KindBox, KindText, KindIcon, KindField, KindArea, KindView };
+enum { OpCreate = 1, OpRemove, OpMove, OpProps, OpBackground, OpForget, OpExit };
 enum {
   PropFrame = 1 << 0,
   PropClip = 1 << 1,
@@ -31,6 +31,9 @@ enum {
   PropHint = 1 << 12,
   PropTraits = 1 << 13,
   PropAccent = 1 << 14,
+  PropShadow = 1 << 15,
+  PropPose = 1 << 16,
+  PropMotion = 1 << 17,
 };
 enum {
   StateLoading = 1 << 0,
@@ -39,7 +42,16 @@ enum {
   StateAlignCenter = 1 << 3,
   StateAlignRight = 1 << 4,
   StateFocused = 1 << 5,
+  StateInert = 1 << 6,
+  StatePressable = 1 << 7,
+  StateLongPress = 1 << 8,
+  StateClip = 1 << 9,
+  StateSelected = 1 << 10,
+  StateSwipeShift = 16,
 };
+enum { EffectFade = 1, EffectZoom = 2, EffectLeft = 4, EffectRight = 8, EffectTop = 16, EffectBottom = 32, EffectNear = 64 };
+enum { SwipeLeft = 1, SwipeRight = 2, SwipeUp = 4, SwipeDown = 8, SwipeFromEdge = 16 };
+enum { RoleButton = 1, RoleCheckbox, RoleSwitch, RoleTab, RoleHeading, RoleImage, RoleDialog };
 enum {
   TraitNoCorrect = 1 << 16,
   TraitPassword = 1 << 17,
@@ -318,6 +330,250 @@ static const CGFloat spinnerGap = 8;
   muiGoEvent(EvScroll, self.slot, x, y, 0, 0, 0, 0);
 }
 @end
+
+// ---- views with an appearance ------------------------------------------------------
+
+// animate runs changes over ms milliseconds along one of microui's curves.
+static void animate(int ms, int curve, void (^changes)(void)) {
+  static const CGPoint points[4][2] = {
+      {{0.2, 0.8}, {0.2, 1}}, {{0.45, 0}, {0.55, 1}}, {{0, 0}, {1, 1}}, {{0.34, 1.4}, {0.64, 1}}};
+  const CGPoint *p = points[curve & 3];
+  UICubicTimingParameters *t = [[UICubicTimingParameters alloc] initWithControlPoint1:p[0] controlPoint2:p[1]];
+  UIViewPropertyAnimator *a = [[UIViewPropertyAnimator alloc] initWithDuration:ms / 1000.0 timingParameters:t];
+  [a addAnimations:changes];
+  [a startAnimation];
+}
+
+@interface MUIPane : MUIBox <UIGestureRecognizerDelegate>
+@property(nonatomic) CGRect place;
+@property(nonatomic) UIColor *fill;
+@property(nonatomic) uint32_t bits;
+@property(nonatomic) int role;
+@property(nonatomic) NSString *label;
+@property(nonatomic) CGFloat opacity, scale, turn, radius;
+@property(nonatomic) CGPoint offset;
+@property(nonatomic) int shadow, enter, leave, curve, ms;
+@property(nonatomic) BOOL change, fresh;
+@property(nonatomic) UIPanGestureRecognizer *pan;
+@property(nonatomic) UILongPressGestureRecognizer *hold;
+@property(nonatomic) int dragging; // the direction it is being dragged in
+@end
+
+@implementation MUIPane
+
+- (instancetype)init {
+  if ((self = [super init])) {
+    self.opacity = self.scale = 1;
+    self.fresh = YES;
+  }
+  return self;
+}
+
+- (CGAffineTransform)poseMoved:(CGPoint)by scaled:(CGFloat)k {
+  CGAffineTransform t = CGAffineTransformMakeTranslation(self.offset.x + by.x, self.offset.y + by.y);
+  t = CGAffineTransformRotate(t, self.turn * M_PI / 180);
+  return CGAffineTransformScale(t, self.scale * k, self.scale * k);
+}
+
+// show makes the view look as Go last said.
+- (void)show {
+  self.bounds = (CGRect){CGPointZero, self.place.size};
+  self.center = CGPointMake(CGRectGetMidX(self.place), CGRectGetMidY(self.place));
+  if (!self.dragging) self.transform = [self poseMoved:CGPointZero scaled:1];
+  self.alpha = self.opacity;
+  self.backgroundColor = self.fill;
+  self.layer.cornerRadius = MIN(self.radius, MIN(self.place.size.width, self.place.size.height) / 2);
+}
+
+// away makes it look as an effect leaves it.
+- (void)away:(int)effect {
+  if (UIAccessibilityIsReduceMotionEnabled()) effect &= EffectFade;
+  CGSize s = effect & EffectNear ? CGSizeMake(24, 24) : self.bounds.size;
+  CGPoint by = CGPointMake(effect & EffectLeft ? -s.width : effect & EffectRight ? s.width : 0,
+                           effect & EffectTop ? -s.height : effect & EffectBottom ? s.height : 0);
+  if (effect & EffectFade) self.alpha = 0;
+  if (effect & ~(EffectFade | EffectNear)) self.transform = [self poseMoved:by scaled:effect & EffectZoom ? 0.92 : 1];
+}
+
+// arrive plays the enter animation.
+- (void)arrive {
+  self.fresh = NO;
+  if (!self.enter) return;
+  [self away:self.enter];
+  animate(self.ms, self.curve, ^{ [self show]; });
+}
+
+- (void)restyle {
+  uint32_t b = self.bits;
+  self.layer.cornerCurve = kCACornerCurveContinuous;
+  self.userInteractionEnabled = !(b & StateInert);
+  self.accessibilityElementsHidden = (b & StateInert) != 0;
+  self.clipsToBounds = (b & StateClip) != 0;
+  if (self.shadow && !(b & StateClip)) {
+    self.layer.shadowOpacity = 0.35;
+    self.layer.shadowRadius = self.shadow / 2.0;
+    self.layer.shadowOffset = CGSizeMake(0, self.shadow / 3.0);
+    // Given its shape, UIKit need not work it out from what is drawn.
+    self.layer.shadowPath =
+        [UIBezierPath bezierPathWithRoundedRect:(CGRect){CGPointZero, self.place.size}
+                                   cornerRadius:MIN(self.radius, MIN(self.place.size.width, self.place.size.height) / 2)]
+            .CGPath;
+  } else {
+    self.layer.shadowOpacity = 0;
+  }
+  self.isAccessibilityElement = (b & StatePressable) || self.role == RoleImage;
+  UIAccessibilityTraits t = self.role == RoleHeading ? UIAccessibilityTraitHeader
+                            : self.role == RoleImage ? UIAccessibilityTraitImage
+                            : b & StatePressable     ? UIAccessibilityTraitButton
+                                                     : UIAccessibilityTraitNone;
+  self.accessibilityTraits = b & StateSelected ? t | UIAccessibilityTraitSelected : t;
+  self.accessibilityViewIsModal = self.role == RoleDialog;
+
+  BOOL swipes = (b >> StateSwipeShift) != 0;
+  if (swipes && !self.pan) {
+    self.pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(panned)];
+    self.pan.delegate = self;
+    [self addGestureRecognizer:self.pan];
+  }
+  self.pan.enabled = swipes;
+  if (b & StateLongPress && !self.hold) {
+    self.hold = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(held)];
+    [self addGestureRecognizer:self.hold];
+  }
+  self.hold.enabled = (b & StateLongPress) != 0;
+}
+
+// Without a label, it is called what is written in it.
+- (NSString *)accessibilityLabel {
+  if (self.label.length) return self.label;
+  NSMutableArray *words = [NSMutableArray new];
+  NSMutableArray<UIView *> *todo = [self.subviews mutableCopy];
+  while (todo.count) {
+    UIView *v = todo.firstObject;
+    [todo removeObjectAtIndex:0];
+    if ([v isKindOfClass:UILabel.class] && ((UILabel *)v).text) [words addObject:((UILabel *)v).text];
+    [todo addObjectsFromArray:v.subviews];
+  }
+  return [words componentsJoinedByString:@", "];
+}
+
+// ---- presses
+
+- (void)act:(CGPoint)p {
+  if (self.slot >= 0) muiGoEvent(EvAction, self.slot, p.x, p.y, 1, 0, 0, 0);
+}
+
+- (BOOL)accessibilityActivate {
+  if (!(self.bits & StatePressable)) return NO;
+  [self act:[self convertPoint:CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds)) toView:root]];
+  return YES;
+}
+
+- (void)pressed:(BOOL)on {
+  UIViewAnimationOptions o = UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState;
+  [UIView animateWithDuration:on ? 0 : 0.2 delay:0 options:o animations:^{
+    self.alpha = on ? self.opacity * 0.7 : self.opacity;
+  } completion:nil];
+}
+
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+  if (self.bits & StatePressable) [self pressed:YES];
+  else [super touchesBegan:touches withEvent:event];
+}
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+  if (!(self.bits & StatePressable)) [super touchesMoved:touches withEvent:event];
+}
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+  if (!(self.bits & StatePressable)) {
+    [super touchesEnded:touches withEvent:event];
+    return;
+  }
+  [self pressed:NO];
+  UITouch *t = touches.anyObject;
+  if (CGRectContainsPoint(self.bounds, [t locationInView:self])) [self act:[t locationInView:root]];
+}
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+  if (self.bits & StatePressable) [self pressed:NO];
+  else [super touchesCancelled:touches withEvent:event];
+}
+
+- (void)held {
+  if (self.hold.state == UIGestureRecognizerStateBegan && self.slot >= 0)
+    muiGoEvent(EvGesture, self.slot, 1, 0, 0, 0, 0, 0);
+}
+
+// ---- swipes
+
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)g {
+  if (g != self.pan) return YES;
+  int swipe = self.bits >> StateSwipeShift;
+  CGPoint v = [self.pan velocityInView:self], at = [self.pan locationInView:self];
+  int dir = fabs(v.x) > fabs(v.y) ? (v.x > 0 ? SwipeRight : SwipeLeft) : (v.y > 0 ? SwipeDown : SwipeUp);
+  if (!(swipe & dir)) return NO;
+  if (swipe & SwipeFromEdge) {
+    CGSize s = self.bounds.size;
+    CGFloat from = dir == SwipeRight ? at.x : dir == SwipeLeft ? s.width - at.x : dir == SwipeDown ? at.y : s.height - at.y;
+    if (from > 28) return NO;
+  }
+  // Not if something in the view wants to scroll that way.
+  for (UIView *w = [self hitTest:at withEvent:nil]; w && w != self; w = w.superview) {
+    if (![w isKindOfClass:UIScrollView.class]) continue;
+    CGPoint o = ((UIScrollView *)w).contentOffset;
+    CGSize c = ((UIScrollView *)w).contentSize, b = w.bounds.size;
+    if ((dir == SwipeDown && o.y > 0) || (dir == SwipeUp && o.y < c.height - b.height - 1) ||
+        (dir == SwipeRight && o.x > 0) || (dir == SwipeLeft && o.x < c.width - b.width - 1))
+      return NO;
+  }
+  self.dragging = dir;
+  return YES;
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer *)other {
+  return g == self.pan && [other.view isKindOfClass:UIScrollView.class];
+}
+
+- (void)panned {
+  CGPoint by = [self.pan translationInView:self.superview];
+  BOOL sideways = self.dragging == SwipeLeft || self.dragging == SwipeRight;
+  BOOL ahead = self.dragging == SwipeRight || self.dragging == SwipeDown;
+  CGFloat d = sideways ? by.x : by.y;
+  d = ahead ? MAX(d, 0) : MIN(d, 0);
+  switch (self.pan.state) {
+    case UIGestureRecognizerStateBegan:
+    case UIGestureRecognizerStateChanged:
+      self.transform = [self poseMoved:sideways ? CGPointMake(d, 0) : CGPointMake(0, d) scaled:1];
+      break;
+    case UIGestureRecognizerStateEnded:
+    case UIGestureRecognizerStateCancelled:
+    case UIGestureRecognizerStateFailed: {
+      CGPoint v = [self.pan velocityInView:self.superview];
+      CGFloat speed = (sideways ? v.x : v.y) * (ahead ? 1 : -1), size = sideways ? self.bounds.size.width : self.bounds.size.height;
+      BOOL far = fabs(d) > MIN(size * 0.35, 160) || (fabs(d) > 24 && speed > 500);
+      int dir = self.dragging;
+      self.dragging = 0;
+      if (far && speed > -100 && self.pan.state == UIGestureRecognizerStateEnded && self.slot >= 0)
+        muiGoEvent(EvGesture, self.slot, dir << 1, 0, 0, 0, 0, 0);
+      if (self.slot >= 0) animate(220, 0, ^{ [self show]; }); // not gone as a result: back it goes
+      break;
+    }
+    default:
+      break;
+  }
+}
+@end
+
+// exitView plays a view's exit animation, if it has one, and removes it.
+static void exitView(UIView<MUIView> *v, int ms) {
+  v.userInteractionEnabled = NO;
+  v.accessibilityElementsHidden = YES;
+  if ([v isKindOfClass:MUIPane.class]) {
+    MUIPane *p = (MUIPane *)v;
+    if (p.leave) animate(p.ms, p.curve, ^{ [p away:p.leave]; });
+  }
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, ms * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+    [v removeFromSuperview];
+  });
+}
 
 // ---- text fields ----------------------------------------------------------------
 
@@ -615,6 +871,16 @@ static uint32_t u32(Reader *r) {
 
 static int32_t i32(Reader *r) { return (int32_t)u32(r); }
 
+static float f32(Reader *r) {
+  uint32_t u = u32(r);
+  float f;
+  memcpy(&f, &u, 4);
+  return f;
+}
+
+// The views a batch made, and those it changed that animate that.
+static NSMutableArray<MUIPane *> *arrived, *changed;
+
 static UIView<MUIView> *create(int slot, int kind) {
   UIView<MUIView> *v;
   switch (kind) {
@@ -623,6 +889,9 @@ static UIView<MUIView> *create(int slot, int kind) {
       break;
     case KindButton:
       v = [MUIButton new];
+      break;
+    case KindView:
+      v = [MUIPane new];
       break;
     case KindField:
       v = [MUIField new];
@@ -667,12 +936,14 @@ static void props(UIView<MUIView> *v, uint32_t m, Reader *r) {
   MUIScroll *scroll = [v isKindOfClass:MUIScroll.class] ? (MUIScroll *)v : nil;
   UIView<MUIEditable> *field = [v conformsToProtocol:@protocol(MUIEditable)] ? (UIView<MUIEditable> *)v : nil;
   MUIFieldStyle *look = field.look;
+  MUIPane *pane = [v isKindOfClass:MUIPane.class] ? (MUIPane *)v : nil;
 
   if (m & PropFrame) {
     int x = i32(r), y = i32(r), w = i32(r), h = i32(r);
     CGRect f = CGRectMake(x, y, w, h);
     if (text) text.full = f;
     else if (icon) icon.full = f;
+    else if (pane) pane.place = f;
     else {
       // Not frame: that is undefined while a press transforms the view.
       v.bounds = (CGRect){v.bounds.origin, f.size};
@@ -713,9 +984,19 @@ static void props(UIView<MUIView> *v, uint32_t m, Reader *r) {
     button.hover = look.hover = hover;
     button.press = look.press = press;
     button.line = look.line = line;
+    pane.fill = fill;
+    pane.layer.borderColor = line.CGColor;
+    pane.layer.borderWidth = CGColorGetAlpha(line.CGColor) > 0 ? 1 : 0;
   }
-  if (m & PropRadius) button.radius = look.radius = u32(r);
-  if (m & PropState) button.bits = look.bits = u32(r);
+  if (m & PropRadius) button.radius = look.radius = pane.radius = u32(r);
+  if (m & PropState) {
+    uint32_t b = u32(r);
+    button.bits = look.bits = pane.bits = b;
+    if (!button && !field && !pane) { // a window
+      v.userInteractionEnabled = !(b & StateInert);
+      v.accessibilityElementsHidden = (b & StateInert) != 0;
+    }
+  }
   if (m & PropIcon) icon.icon = i32(r);
   if (m & PropContent) {
     int w = i32(r), h = i32(r);
@@ -729,11 +1010,11 @@ static void props(UIView<MUIView> *v, uint32_t m, Reader *r) {
   if (m & PropPad) button.pad = look.pad = i32(r);
   if (m & PropHint) {
     int n = i32(r);
-    look.hint = string((const char *)r->p, n);
+    look.hint = pane.label = string((const char *)r->p, n);
     r->p += (n + 3) & ~3;
   }
   if (m & PropTraits) {
-    look.traits = u32(r);
+    look.traits = pane.role = u32(r);
     [look applyTraits:(id<UITextInputTraits>)field];
     if (field.isFirstResponder) [field reloadInputViews];
   }
@@ -741,10 +1022,31 @@ static void props(UIView<MUIView> *v, uint32_t m, Reader *r) {
     look.caret = color(u32(r));
     u32(r); // UIKit derives the selection's color from the caret's
   }
+  if (m & PropShadow) pane.shadow = u32(r);
+  if (m & PropPose) {
+    pane.opacity = f32(r);
+    pane.scale = f32(r);
+    pane.turn = f32(r);
+    int x = i32(r), y = i32(r);
+    pane.offset = CGPointMake(x, y);
+  }
+  if (m & PropMotion) {
+    uint32_t w = u32(r);
+    pane.enter = w & 255;
+    pane.leave = (w >> 8) & 255;
+    pane.curve = (w >> 16) & 255;
+    pane.change = w >> 24;
+    pane.ms = u32(r);
+  }
 
   if (text && m & (PropFrame | PropClip)) [text place];
   if (icon) [icon place];
   if (button) [button restyle];
+  if (pane) {
+    [pane restyle];
+    if (pane.fresh || !pane.change) [pane show];
+    else [changed addObject:pane]; // animated, after the batch
+  }
   if (field && m & ~(PropText)) [field restyle];
   if (field && m & PropState) {
     // Only when Go says so: it is not told again what it did not change.
@@ -762,6 +1064,9 @@ static void setBackground(uint32_t c) {
 }
 
 void muiApply(const uint8_t *ops, int n) {
+  arrived = [NSMutableArray new];
+  changed = [NSMutableArray new];
+  NSMutableArray<void (^)(void)> *leaving = [NSMutableArray new];
   // No implicit animations: views are where the frame says, now.
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
@@ -777,6 +1082,19 @@ void muiApply(const uint8_t *ops, int n) {
           while (views.count <= slot) [views addObject:NSNull.null];
           views[slot] = v;
           [body(views[k >> 8]) addSubview:v];
+          if ([v isKindOfClass:MUIPane.class]) [arrived addObject:(MUIPane *)v];
+          break;
+        }
+        case OpForget:
+          ((UIView<MUIView> *)views[slot]).slot = -1;
+          views[slot] = NSNull.null;
+          break;
+        case OpExit: {
+          UIView<MUIView> *v = views[slot];
+          v.slot = -1;
+          views[slot] = NSNull.null;
+          int ms = i32(&r);
+          [leaving addObject:^{ exitView(v, ms); }];
           break;
         }
         case OpRemove: {
@@ -805,6 +1123,10 @@ void muiApply(const uint8_t *ops, int n) {
     }
   }];
   [CATransaction commit];
+  for (void (^leave)(void) in leaving) leave();
+  for (MUIPane *p in arrived) [p arrive];
+  for (MUIPane *p in changed)
+    if (p.slot >= 0) animate(p.ms, p.curve, ^{ [p show]; });
   UIView *on = focusOn, *off = focusOff;
   focusOn = focusOff = nil;
   if (on) [on becomeFirstResponder];
