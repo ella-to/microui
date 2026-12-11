@@ -758,6 +758,9 @@ func (d *Differ) alloc() int32 {
 
 // update encodes the properties in which n differs from old.
 func (d *Differ) update(old, n *node) {
+	if *old == *n {
+		return // the usual case, found faster by comparing all at once
+	}
 	var m uint32
 	if old.rect != n.rect {
 		m |= propFrame

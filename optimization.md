@@ -17,6 +17,7 @@ that someone who has not seen the investigation can pick it up.
 | C4 | **NO** | `Command` and `Commands()` are public; making them cheaper changes their types or field order | |
 | S1, step 2 | Done | `Scroll` 29.8 µs | 19.2 µs (−36%); `Idle` unchanged; batches byte-for-byte the same |
 | S1, step 1 | Done (start only) | `Appear` 16.1 µs | 10.9 µs (−32%); trimming the end would change which views match |
+| S1, extra | Done | `Idle` 8.00 µs, `Scroll` 19.4 µs, `Appear` 10.8 µs | 6.75 µs (−16%), 17.8 µs (−8%), 9.48 µs (−12%): compare a whole node before field by field |
 
 ## Read this first
 
