@@ -177,8 +177,8 @@ const (
 	ColorMax
 )
 
-// Icon identifies a built-in icon carried on a CommandIcon. The renderer
-// decides how to draw each one.
+// Icon identifies an icon: a built-in one, or one made by NewIcon. Renderers
+// decide how to draw each, with the help of Path or Glyph.
 type Icon int
 
 const (
@@ -186,7 +186,49 @@ const (
 	IconCheck
 	IconCollapsed
 	IconExpanded
-	IconMax
+	IconMenu
+	IconMore
+	IconBack
+	IconForward
+	IconUp
+	IconDown
+	IconArrowLeft
+	IconArrowRight
+	IconPlus
+	IconMinus
+	IconSearch
+	IconHome
+	IconUser
+	IconSettings
+	IconBell
+	IconHeart
+	IconHeartSolid
+	IconStar
+	IconStarSolid
+	IconTrash
+	IconEdit
+	IconCopy
+	IconShare
+	IconSend
+	IconDownload
+	IconRefresh
+	IconInfo
+	IconWarning
+	IconImage
+	IconCamera
+	IconCalendar
+	IconClock
+	IconLock
+	IconEye
+	IconMail
+	IconPhone
+	IconFolder
+	IconFile
+	IconPlay
+	IconPause
+	IconSun
+	IconMoon
+	IconMax // the first of those NewIcon makes
 )
 
 // Result is the bitmask of flags returned by controls and containers.
@@ -321,6 +363,9 @@ type Style struct {
 	// LineSpacing is the gap between the lines of wrapped Text. 0 means the
 	// same as Spacing, like microui; a negative value means none.
 	LineSpacing int
+	// IconSize is how large icons are in buttons and cells with room to
+	// spare; 0 is as large as fits.
+	IconSize int
 	// Radius rounds the corners of native widgets. Drawn controls ignore it.
 	Radius int
 	// Look selects whether native widgets follow this style or the platform's.

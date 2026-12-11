@@ -30,6 +30,8 @@ const (
 	WidgetTextarea
 	// WidgetView is a View, with what is in it.
 	WidgetView
+	// WidgetImage is an Image.
+	WidgetImage
 )
 
 // WidgetSet is a set of widget kinds.
@@ -87,6 +89,10 @@ type Widget struct {
 	Focused bool  // whether the field should have the keyboard
 	Accent  Color // caret
 	Select  Color // selection highlight
+
+	// WidgetImage; Text describes it
+	Image *Image
+	Fit   Fit
 
 	// WidgetView, complete once CommandWidgetEnd is reached
 	View  View
@@ -208,6 +214,9 @@ func (c *Context) widgetButton(id ID, label string, icon Icon, r Rect, opt Optio
 	if checkClipRect(r, c.GetClipRect()) == clipAll {
 		return res
 	}
+	if icon != 0 && !opt.has(OptLoading) {
+		return res | c.iconButton(id, label, icon, r, opt)
+	}
 	st := c.Style
 	w := Widget{
 		Kind:     WidgetButton,
@@ -230,9 +239,6 @@ func (c *Context) widgetButton(id ID, label string, icon Icon, r Rect, opt Optio
 		w.Border = st.Colors[ColorBorder]
 	}
 	c.pushWidget(CommandWidget, w)
-	if icon != 0 {
-		c.DrawIcon(icon, r, st.Colors[ColorText]) // over the button, letting touches through
-	}
 	return res
 }
 
