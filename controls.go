@@ -198,9 +198,14 @@ func (c *Context) Label(text string) {
 }
 
 // LabelEx draws a single-line label aligned per opt (OptAlignCenter,
-// OptAlignRight, or left by default).
+// OptAlignRight, or left by default). Renderers with native widgets end one
+// that does not fit with "…".
 func (c *Context) LabelEx(text string, opt Option) {
-	c.DrawControlText(text, c.LayoutNext(), ColorText, opt)
+	r := c.LayoutNext()
+	if c.Widgets != 0 && checkClipRect(r, c.GetClipRect()) != clipAll {
+		text = c.ellipsis(text, r.W)
+	}
+	c.DrawControlText(text, r, ColorText, opt)
 }
 
 // Button draws a clickable, center-aligned button. The result is Submitted
@@ -315,6 +320,9 @@ func (c *Context) Checkbox(label string, state *bool) Result {
 	var res Result
 	id := c.idFromPtr(unsafe.Pointer(state))
 	r := c.LayoutNext()
+	if c.Widgets.Has(WidgetView) {
+		return c.viewCheckbox(id, r, label, state)
+	}
 	box := Rect{X: r.X, Y: r.Y, W: r.H, H: r.H}
 	c.UpdateControl(id, r, 0)
 	if c.clicked(id) {

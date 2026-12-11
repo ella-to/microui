@@ -163,6 +163,8 @@ type Context struct {
 	viewStack []viewScope
 	views     map[ID]viewState
 	tweens    map[ID]tween
+	opens     map[ID]*bool // Selects whose menus are
+	cuts      map[ellipsisKey]string
 
 	textLines []textLine // scratch for wrapText
 

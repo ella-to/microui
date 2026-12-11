@@ -1,0 +1,283 @@
+package microui
+
+import (
+	"strings"
+	"testing"
+)
+
+// labelledID finds the view a screen reader would call label.
+func labelledID(t *testing.T, c *Context, label string) ID {
+	t.Helper()
+	for cmd := range c.Commands() {
+		if w := c.WidgetOf(cmd); w != nil && cmd.Type == CommandWidgetBegin && w.View.Label == label {
+			return w.ID
+		}
+	}
+	t.Fatalf("nothing is called %q", label)
+	return 0
+}
+
+// choices is the state of one of each of the controls that choose something.
+type choices struct {
+	sw, box               bool
+	radio                 string
+	seg, sel              int
+	changes               []string
+	text                  string
+	progress              float64
+	rows                  []int
+	busy, refreshed, wide bool
+}
+
+func (x *choices) ui(c *Context) {
+	c.LayoutRow([]int{-1}, 40)
+	note := func(name string, res Result) {
+		if res.Changed() {
+			x.changes = append(x.changes, name)
+		}
+	}
+	note("switch", c.Switch("Wi-Fi", &x.sw))
+	note("checkbox", c.Checkbox("Agree", &x.box))
+	note("radio", c.Radio("Small", &x.radio, "s"))
+	note("radio", c.Radio("Large", &x.radio, "l"))
+	note("segments", c.Segments(&x.seg, "Day", "Week", "Month"))
+	note("select", c.Select(&x.sel, "Red", "Green"))
+	c.Progress(x.progress)
+	c.Divider()
+	c.Spinner()
+}
+
+func TestChoices(t *testing.T) {
+	c := overlayCtx()
+	c.Style.IconSize = 20
+	x := &choices{}
+	frame := func() { screen(c, func() { x.ui(c) }) }
+	press := func(label string) {
+		t.Helper()
+		frame()
+		c.InputAction(labelledID(t, c, label))
+		frame()
+	}
+	press("Wi-Fi")
+	press("Agree")
+	press("Large")
+	press("Month")
+	if !x.sw || !x.box || x.radio != "l" || x.seg != 2 {
+		t.Fatalf("after pressing everything: %+v", x)
+	}
+	press("Large") // again: it already is
+	press("Month")
+	if got := strings.Join(x.changes, " "); got != "switch checkbox radio segments" {
+		t.Fatalf("changes %q", got)
+	}
+	press("Wi-Fi")
+	if x.sw {
+		t.Fatal("the switch does not go off again")
+	}
+	// The select opens a menu.
+	press("Red")
+	frame()
+	var green ID
+	for cmd := range c.Commands() {
+		if w := c.WidgetOf(cmd); w != nil && w.Kind == WidgetButton && w.Text == "Green" {
+			green = w.ID
+		}
+	}
+	if green == 0 {
+		t.Fatal("the select shows no options")
+	}
+	c.InputAction(green)
+	frame()
+	frame()
+	if x.sel != 1 || card(c) != nil {
+		t.Fatalf("selected %d; menu still open: %v", x.sel, card(c) != nil)
+	}
+}
+
+// TestChoicesAreAccessible checks what screen readers are told.
+func TestChoicesAreAccessible(t *testing.T) {
+	c := overlayCtx()
+	x := &choices{sw: true, seg: 1}
+	screen(c, func() { x.ui(c) })
+	type info struct {
+		role Role
+		on   bool
+	}
+	want := map[string]info{
+		"Wi-Fi": {RoleSwitch, true}, "Agree": {RoleCheckbox, false}, "Week": {RoleTab, true}, "Day": {RoleTab, false},
+		"Red": {RoleButton, false}, "0%": {RoleImage, false},
+	}
+	for cmd := range c.Commands() {
+		if w := c.WidgetOf(cmd); w != nil && cmd.Type == CommandWidgetBegin && w.View.Label != "" {
+			if i, ok := want[w.View.Label]; ok {
+				if (info{w.View.Role, w.View.Selected}) != i {
+					t.Errorf("%q is %+v, want %+v", w.View.Label, w.View, i)
+				}
+				delete(want, w.View.Label)
+			}
+		}
+	}
+	if len(want) != 0 {
+		t.Errorf("missing %v", want)
+	}
+}
+
+func TestChoicesDrawn(t *testing.T) {
+	c := layoutCtx()
+	x := &choices{}
+	var at Rect
+	frame := func() {
+		screen(c, func() {
+			c.LayoutRow([]int{-1}, 40)
+			c.Switch("Wi-Fi", &x.sw)
+			at = c.views[c.LastID()].rect
+			c.Segments(&x.seg, "Day", "Week")
+			c.Radio("Small", &x.radio, "s")
+		})
+	}
+	frame()
+	p := at.Center()
+	c.InputMouseMove(p.X, p.Y)
+	frame()
+	frame()
+	c.InputMouseDown(p.X, p.Y, MouseLeft)
+	frame()
+	if !x.sw {
+		t.Fatal("clicking a drawn switch did nothing")
+	}
+}
+
+func TestEllipsis(t *testing.T) {
+	c := layoutCtx()
+	c.TextWidth = func(_ Font, s string) int { return 10 * len([]rune(s)) }
+	for _, tt := range []struct {
+		s     string
+		width int
+		want  string
+	}{
+		{"hello", 50, "hello"},
+		{"hello", 49, "hel…"},
+		{"héllö", 30, "hé…"},
+		{"hello", 10, "…"},
+		{"hello", 0, "…"},
+		{"", 0, ""},
+	} {
+		for range 2 { // the second time from the cache
+			if got := c.ellipsis(tt.s, tt.width); got != tt.want {
+				t.Errorf("%q in %d is %q, want %q", tt.s, tt.width, got, tt.want)
+			}
+		}
+	}
+	if n := testing.AllocsPerRun(50, func() { c.ellipsis("hello", 49) }); n != 0 {
+		t.Errorf("%v allocations", n)
+	}
+}
+
+func TestRows(t *testing.T) {
+	c := viewCtx()
+	var id ID
+	var drawn []int
+	const n = 1_000_000
+	ui := func() {
+		id = c.GetCurrentContainer().idForTest(c)
+		c.LayoutRow([]int{-1}, 100)
+		c.Label("above")
+		drawn = drawn[:0]
+		for i := range c.Rows(n, 40) {
+			if r := c.LayoutNext(); r != (Rect{Y: 110 + i*50, W: 330, H: 40}) {
+				t.Fatalf("row %d is at %v", i, r)
+			}
+			drawn = append(drawn, i)
+		}
+		if r := c.LayoutNext(); r.Y != 110+n*50 {
+			t.Fatalf("what comes after is at %d", r.Y)
+		}
+	}
+	for _, at := range []int{0, 5_000_000, n * 50} {
+		c.InputWidgetScroll(id, 0, at)
+		screen(c, ui)
+		if len(drawn) < 1 || len(drawn) > 65 {
+			t.Fatalf("at %d drew %d rows", at, len(drawn))
+		}
+		if first := (at - 1000) / 50; at > 0 && at < n*50 && (drawn[0] > first || drawn[len(drawn)-1] < (at+1000)/50) {
+			t.Fatalf("at %d drew rows %d to %d", at, drawn[0], drawn[len(drawn)-1])
+		}
+	}
+	screen(c, func() { // none, and an early exit
+		for range c.Rows(0, 40) {
+			t.Fatal("a row of none")
+		}
+		for range c.Rows(10, 40) {
+			break
+		}
+	})
+}
+
+func BenchmarkMillionRows(b *testing.B) {
+	c := viewCtx()
+	b.ReportAllocs()
+	for b.Loop() {
+		screen(c, func() {
+			for i := range c.Rows(1_000_000, 40) {
+				c.PushID(i)
+				c.ListRow("Row", "detail", 0, true)
+				c.PopID()
+			}
+		})
+	}
+}
+
+func TestLayoutGrid(t *testing.T) {
+	for width, want := range map[int]int{50: 1, 100: 1, 209: 1, 210: 2, 330: 3, 2000: 16} {
+		c := layoutCtx()
+		c.InputViewport(width, 500, Insets{})
+		screen(c, func() {
+			n := c.LayoutGrid(100, 20)
+			r := next(c, n)
+			if n != want || r[n-1].X+r[n-1].W != width || r[n-1].Y != 0 {
+				t.Errorf("at width %d: %d columns, the last at %v; want %d", width, n, r[n-1], want)
+			}
+		})
+	}
+}
+
+func TestLayoutCenter(t *testing.T) {
+	c := layoutCtx()
+	screen(c, func() {
+		c.LayoutCenter(100, 20)
+		if r := c.LayoutNext(); r != (Rect{X: 115, W: 100, H: 20}) {
+			t.Errorf("centered at %v", r)
+		}
+		if r := c.LayoutNext(); r.Y != 30 {
+			t.Errorf("the next cell is at %v", r)
+		}
+	})
+}
+
+func TestRefresh(t *testing.T) {
+	c := overlayCtx()
+	busy := false
+	var res Result
+	var id ID
+	frame := func() {
+		screen(c, func() {
+			res = c.BeginRefresh("r", 0, busy)
+			c.Label("x")
+			c.EndRefresh()
+		})
+		if w := widgetOfKind(c, WidgetView); w != nil {
+			id = w.ID
+		}
+	}
+	frame()
+	c.InputGesture(id, ResSwipe(SwipeDown))
+	frame()
+	if !res.Submitted() {
+		t.Fatal("pulling down did nothing")
+	}
+	busy = true
+	frame()
+	if w := widgetOfKind(c, WidgetView); w.View.Offset.Y == 0 || w.View.Swipe != 0 {
+		t.Fatalf("while busy it is %+v", w.View)
+	}
+}

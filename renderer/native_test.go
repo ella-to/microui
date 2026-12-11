@@ -202,8 +202,14 @@ func TestNativeDrawnControls(t *testing.T) {
 		c.BeginPanel("list")
 		c.LayoutRow([]int{-1}, 40)
 		for i := range on {
-			c.Checkbox("box", &on[i])
-			at[i] = c.LastRect
+			// a control of the program's own
+			id, r := c.GetID(i), c.LayoutNext()
+			c.UpdateControl(id, r, 0)
+			if c.MousePressed() == microui.MouseLeft && c.Focus() == id {
+				on[i] = !on[i]
+			}
+			c.DrawControlFrame(id, r, microui.ColorBase, 0)
+			at[i] = r
 		}
 		c.EndPanel()
 		c.EndScreen()
@@ -219,7 +225,7 @@ func TestNativeDrawnControls(t *testing.T) {
 		mid := func(i, scroll int) (int, int) { p := at[i].Center(); return p.X, p.Y - scroll }
 		tap(mid(1, 0))
 		if !on[1] {
-			t.Fatal("tapping a drawn checkbox did nothing")
+			t.Fatal("tapping a drawn control did nothing")
 		}
 		tap(mid(1, 0))
 		if on[1] {
