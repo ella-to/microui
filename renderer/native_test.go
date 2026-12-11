@@ -406,6 +406,42 @@ func BenchmarkNativeFrame(b *testing.B) {
 	}
 }
 
+// BenchmarkNativeText is a screenful of text in sight: 60 labels and a
+// paragraph. Nothing changes, so nothing is sent.
+func BenchmarkNativeText(b *testing.B) {
+	f := &fakeHost{}
+	n := newNative(f)
+	n.w, n.h = 400, 3000
+	c := microui.New()
+	Connect(c, n)
+	st := n.Style()
+	c.Style = &st
+	labels := make([]string, 60)
+	for i := range labels {
+		labels[i] = fmt.Sprint("A label of a list, number ", i)
+	}
+	para := strings.Repeat("Some words that wrap across the width of a phone. ", 30)
+	frame := func() {
+		c.InputViewport(400, 3000, microui.Insets{})
+		c.Begin()
+		if c.BeginScreen("s").Active() {
+			c.LayoutRow([]int{-1}, 0)
+			for _, l := range labels {
+				c.Label(l)
+			}
+			c.Text(para)
+			c.EndScreen()
+		}
+		c.End()
+		Paint(n, c, n.BG)
+	}
+	frame()
+	b.ReportAllocs()
+	for b.Loop() {
+		frame()
+	}
+}
+
 func TestNativeTextField(t *testing.T) {
 	x := &struct{ text, shout string }{}
 	frames := 0

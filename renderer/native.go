@@ -3,6 +3,7 @@ package renderer
 import (
 	"math"
 	"time"
+	"unsafe"
 
 	"ella.to/microui"
 	"ella.to/microui/renderer/internal/host"
@@ -74,6 +75,7 @@ type Native struct {
 	lastFont   Font
 	lastInfo   fontInfo // of lastFont; zero until the first lookup
 	widths     [2]map[textKey]int
+	recent     [256]recentWidth // the latest widths, by where their text is
 }
 
 // fontInfo is a font as the host knows it.
@@ -159,6 +161,7 @@ func (n *Native) forgetFonts() {
 	clear(n.fonts)
 	clear(n.widths[0])
 	clear(n.widths[1])
+	clear(n.recent[:])
 	n.lastInfo = fontInfo{}
 }
 
@@ -186,6 +189,28 @@ func (n *Native) TextWidth(font microui.Font, str string) int {
 }
 
 func (n *Native) textWidth(font int32, str string) int {
+	// The same strings are measured frame after frame, and each twice: to lay
+	// it out and to draw it. Most are found here by where they are, without
+	// hashing them. The comparison is quick for a string and itself.
+	p := unsafe.StringData(str)
+	slot := &n.recent[int((uintptr(unsafe.Pointer(p))>>4^uintptr(len(str))*0x9e37)&uintptr(len(n.recent)-1))]
+	if slot.font == font && slot.str == str {
+		return slot.width
+	}
+	w := n.mapWidth(font, str)
+	*slot = recentWidth{str, font, w}
+	return w
+}
+
+// recentWidth is a width textWidth found lately.
+type recentWidth struct {
+	str   string
+	font  int32
+	width int
+}
+
+// mapWidth returns the width of str, from the cache or the platform.
+func (n *Native) mapWidth(font int32, str string) int {
 	k := textKey{font, str}
 	if w, ok := n.widths[0][k]; ok {
 		return w
