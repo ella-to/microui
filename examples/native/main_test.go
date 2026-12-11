@@ -79,6 +79,42 @@ func TestSave(t *testing.T) {
 	}
 }
 
+func TestForm(t *testing.T) {
+	a, frame, ctx := testApp(80, 100)
+	ctx.SetClipboard = func(string) {}
+	frame()
+	typed := func(s string) { ctx.InputText(s); frame() }
+	enter := func() {
+		ctx.InputKeyDown(microui.KeyReturn)
+		frame()
+		ctx.InputKeyUp(microui.KeyReturn)
+		frame()
+		frame()
+	}
+	click(t, ctx, frame, "Name")
+	typed("Ada")
+	enter() // each Return moves on to the next field
+	typed("ada@example.com")
+	enter()
+	typed("pa55")
+	enter()
+	typed("abcdefghij")
+	if f := a.form; f.name != "Ada" || f.email != "ada@example.com" || f.password != "pa55" || f.code != "ABCDEFGH" {
+		t.Fatalf("form is %+v", f)
+	}
+	if s := frame(); strings.Contains(s, "pa55") || !strings.Contains(s, "****") {
+		t.Fatalf("the password shows:\n%s", s)
+	}
+	enter()
+	if s := frame(); !strings.Contains(s, "Welcome, Ada!") {
+		t.Fatalf("after Return on the last field:\n%s", s)
+	}
+	click(t, ctx, frame, "Copy")
+	if s := frame(); !strings.Contains(s, "Copied") {
+		t.Fatalf("after copying:\n%s", s)
+	}
+}
+
 func TestTap(t *testing.T) {
 	a, frame, ctx := testApp(80, 60)
 	frame()

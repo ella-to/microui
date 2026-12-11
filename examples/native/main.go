@@ -6,13 +6,15 @@
 //	go run ./cmd/microui run web     ./examples/native
 //	go run ./examples/native
 //
-// It shows static text, buttons, loading buttons and layout.
+// It shows static text, buttons, loading buttons, text input and layout.
 package main
 
 import (
 	"log"
 	"strconv"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"ella.to/microui"
 	"ella.to/microui/renderer"
@@ -23,6 +25,8 @@ type app struct {
 	saving bool
 	saved  chan struct{} // signalled by the goroutine doing the saving
 	status string
+
+	form form
 
 	platform   bool           // use the platform's own look
 	opened     int            // last list row opened
@@ -36,6 +40,7 @@ func newApp(invalidate func()) *app {
 		saved:      make(chan struct{}, 1),
 		status:     "Nothing saved yet",
 		opened:     -1,
+		form:       form{notes: "Select, copy and paste me.\nسلام دنیا 👋🏽\n"},
 		invalidate: invalidate,
 		saveTime:   2 * time.Second,
 	}
@@ -69,6 +74,7 @@ func (a *app) ui(ctx *microui.Context) {
 
 	a.text(ctx)
 	a.buttons(ctx)
+	a.input(ctx)
 	a.layout(ctx)
 	a.list(ctx)
 }
@@ -122,6 +128,99 @@ func (a *app) buttons(ctx *microui.Context) {
 		a.platform = !a.platform
 	}
 	ctx.ButtonEx("Disabled", 0, microui.OptAlignCenter|microui.OptNoInteract)
+}
+
+// form is what the text input section edits. A text field's identity is the
+// address of its value, so values live here rather than in local variables.
+type form struct {
+	name, email, password, code, notes string
+
+	link    string
+	copied  bool
+	message string
+	next    bool // the next field drawn takes the keyboard
+}
+
+func (a *app) input(ctx *microui.Context) {
+	heading(ctx, sectionFont, "TEXT INPUT")
+	f := &a.form
+
+	// field draws a field that Return leaves for the one after it.
+	field := func(buf *string, opt microui.TextField) microui.Result {
+		ctx.LayoutRow([]int{-1}, 0)
+		res := ctx.TextField(buf, opt)
+		if f.next {
+			ctx.SetFocus(ctx.LastID())
+			f.next = false
+		}
+		if res.Submitted() && opt.Return == microui.ReturnNext {
+			f.next = true
+		}
+		return res
+	}
+	field(&f.name, microui.TextField{
+		Hint:     "Name",
+		Caps:     microui.CapsWords,
+		Autofill: microui.AutofillName,
+		Return:   microui.ReturnNext,
+	})
+	field(&f.email, microui.TextField{
+		Hint:      "Email",
+		Keyboard:  microui.KeyboardEmail,
+		Autofill:  microui.AutofillEmail,
+		Caps:      microui.CapsNone,
+		NoCorrect: true,
+		Return:    microui.ReturnNext,
+	})
+	field(&f.password, microui.TextField{
+		Hint:     "Password",
+		Autofill: microui.AutofillNewPassword,
+		Return:   microui.ReturnNext,
+		Opt:      microui.OptPassword,
+	})
+	done := field(&f.code, microui.TextField{
+		Hint:      "Invite code, 8 letters at most",
+		MaxLen:    8,
+		Caps:      microui.CapsAll,
+		NoCorrect: true,
+		Return:    microui.ReturnDone,
+	})
+	if done.Changed() {
+		f.code = strings.ToUpper(f.code) // the program has the last word
+	}
+
+	ctx.LayoutRow([]int{-1}, 0)
+	if ctx.Button("Sign up").Submitted() || done.Submitted() {
+		if f.name == "" {
+			f.message = "Please enter a name"
+		} else {
+			f.message = "Welcome, " + f.name + "!"
+		}
+	}
+	if f.message != "" {
+		ctx.LayoutRow([]int{-1}, ctx.TextHeight(ctx.Style.Font))
+		ctx.LabelEx(f.message, microui.OptAlignCenter)
+	}
+
+	// Read-only: it can be selected and copied, here or with the button.
+	if f.link == "" {
+		f.link = "https://ella.to/microui"
+	}
+	ctx.LayoutRow([]int{microui.Fr(1), ctx.Style.Size.X}, 0)
+	ctx.TextField(&f.link, microui.TextField{ReadOnly: true, SelectOnFocus: true})
+	label := "Copy"
+	if f.copied {
+		label = "Copied"
+	}
+	if ctx.Button(label).Submitted() {
+		ctx.Copy(f.link)
+		f.copied = true
+	}
+
+	ctx.LayoutRow([]int{-1}, 3*(ctx.Style.Size.Y+2*ctx.Style.Padding))
+	ctx.TextField(&f.notes, microui.TextField{Multiline: true, Hint: "Notes"})
+	ctx.LayoutRow([]int{-1}, ctx.TextHeight(ctx.Style.Font))
+	ctx.LabelEx(strconv.Itoa(utf8.RuneCountInString(f.notes))+" characters", microui.OptAlignRight)
 }
 
 // cell draws the next layout cell as a tile showing its width.
