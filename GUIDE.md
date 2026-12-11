@@ -1414,6 +1414,8 @@ go run ella.to/microui/examples/<name>
 | [`wasm`](examples/wasm) | a browser `Driver` on `<canvas>` using only `syscall/js` |
 | [`native/basic`](examples/native/basic) | the smallest app for iOS, Android, the web and the terminal |
 | [`native/gallery`](examples/native/gallery) | everything in [the app toolkit](#22-the-app-toolkit), on several screens |
+| [`native/lists`](examples/native/lists) | a list to rearrange, and one whose rows are swiped |
+| [`native/board`](examples/native/board) | drag and drop between the columns of a board |
 | [`native/chat`](examples/native/chat) | a messenger whose field and messages move with the keyboard |
 | [`native/keyboard`](examples/native/keyboard) | measuring the keyboard, the visible area and the screen's corners |
 
@@ -1532,6 +1534,49 @@ old. `LayoutGrid` fits as many columns as the screen has room for, and
 For long lists, range over `ctx.Rows(n, height)`: it skips rows out of sight,
 so a million cost no more than ten. `BeginRefresh` is a body that can be pulled
 down to refresh.
+
+### Lists that rearrange, and rows that swipe
+
+`Reorder` draws a list whose rows the user drags about, by holding one or by
+its handle. The slice is rearranged as they do:
+
+```go
+if ctx.Reorder(&app.tasks, 0, func(t *task) string { return t.id }, func(i int, t *task) {
+	ctx.Checkbox(t.title, &t.done)
+}).Changed() {
+	app.save()
+}
+```
+
+`BeginSwipeRow` is a row that reveals more to do with it when swiped to either
+side. Swiping all the way does the first of those:
+
+```go
+ctx.LayoutRow([]int{-1}, 64)
+res, action := ctx.BeginSwipeRow(m.id,
+	[]microui.SwipeAction{{Label: "Read", Icon: microui.IconMail}},                  // swiped right
+	[]microui.SwipeAction{{Label: "Delete", Icon: microui.IconTrash, Fill: red}, {Label: "Star"}}) // left
+ctx.Label(m.subject)
+ctx.EndSwipeRow()
+if action == "Delete" { ... }
+```
+
+### Drag and drop
+
+A view with `Drag: microui.DragHold` can be picked up, and follows the finger.
+Anything can be a place to drop it:
+
+```go
+ctx.BeginView("card", microui.View{Drag: microui.DragHold, DragData: card, ...})
+...
+at := ctx.LayoutNext()
+if ctx.DragOver(at) { /* look welcoming */ }
+if data, ok := ctx.DropOn(at); ok { app.move(data.(*Card)) }
+```
+
+It goes back where it came from unless it is drawn elsewhere, so just draw
+things where they now belong, with a `Motion` that has `Change`. See
+`examples/native/lists` and `examples/native/board`.
 
 ### The keyboard, and what is visible
 

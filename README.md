@@ -235,6 +235,8 @@ go run ella.to/microui/examples/<name>
 | [`wasm`](examples/wasm) | the same kind of UI in a browser, on `<canvas>` |
 | [`native/basic`](examples/native/basic) | the smallest app for iOS, Android, the web and the terminal |
 | [`native/gallery`](examples/native/gallery) | everything apps are made of: animation, screens, dialogs, images, controls |
+| [`native/lists`](examples/native/lists) | a list to rearrange, and one whose rows are swiped |
+| [`native/board`](examples/native/board) | drag and drop between the columns of a board |
 | [`native/chat`](examples/native/chat) | a messenger that moves with the keyboard |
 | [`native/keyboard`](examples/native/keyboard) | measuring the keyboard and the visible area |
 
