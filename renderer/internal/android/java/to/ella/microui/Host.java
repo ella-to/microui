@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
@@ -27,6 +28,8 @@ import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
@@ -35,6 +38,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -48,7 +52,7 @@ import java.util.regex.Pattern;
  */
 final class Host {
     static final int EV_ATTACH = 1, EV_VIEWPORT = 2, EV_ACTION = 3, EV_SCROLL = 4;
-    static final int EV_MOVE = 5, EV_DOWN = 6, EV_UP = 7, EV_FOCUS = 10, EV_GESTURE = 11, EV_SLIDE = 14, EV_KEYBOARD = 15, EV_CORNERS = 16;
+    static final int EV_MOVE = 5, EV_DOWN = 6, EV_UP = 7, EV_FOCUS = 10, EV_GESTURE = 11, EV_SLIDE = 14, EV_KEYBOARD = 15, EV_CORNERS = 16, EV_APPEARANCE = 17;
 
     static final int KIND_SCROLL = 3, KIND_BUTTON = 4;
     static final int KIND_BOX = 5, KIND_TEXT = 6, KIND_ICON = 7;
@@ -128,6 +132,7 @@ final class Host {
         if (Build.VERSION.SDK_INT >= 30) {
             Keyboard.follow(surface);
         }
+        appearance();
         nativeStart();
         requestFrame();
     }
@@ -236,9 +241,37 @@ final class Host {
 
     // ---- text -------------------------------------------------------------------------------
 
+    /** Fonts registered, by family. */
+    private static final HashMap<String, Typeface> faces = new HashMap<>();
+
+    static void registerFont(String family, ByteBuffer data) {
+        byte[] b = new byte[data.remaining()];
+        data.get(b);
+        try {
+            File f = File.createTempFile("font", ".ttf", activity.getCacheDir());
+            try (FileOutputStream out = new FileOutputStream(f)) {
+                out.write(b);
+            }
+            faces.put(family, Typeface.createFromFile(f));
+            f.delete();
+        } catch (IOException | RuntimeException e) {
+            Log.i("microui", "cannot load font " + family + ": " + e);
+        }
+    }
+
+    /** Reports what appearance the user has chosen. */
+    static void appearance() {
+        Configuration c = activity.getResources().getConfiguration();
+        boolean dark = (c.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        nativeEvent(EV_APPEARANCE, 0, dark ? 1 : 0, c.fontScale, 0, 0, 0, 0);
+    }
+
     static float defineFont(int id, float size, int weight, boolean italic, String family) {
         density = activity.getResources().getDisplayMetrics().density;
-        Typeface face = family.isEmpty() ? Typeface.DEFAULT : Typeface.create(family, Typeface.NORMAL);
+        Typeface face = faces.get(family);
+        if (face == null) {
+            face = family.isEmpty() ? Typeface.DEFAULT : Typeface.create(family, Typeface.NORMAL);
+        }
         if (Build.VERSION.SDK_INT >= 28) {
             face = Typeface.create(face, weight, italic);
         } else {

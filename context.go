@@ -185,6 +185,8 @@ type Context struct {
 	safeArea    Insets
 	keyboard    int
 	corners     int
+	dark        bool
+	textScale   float64
 	frameWanted bool
 }
 

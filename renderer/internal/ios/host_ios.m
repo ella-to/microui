@@ -1,6 +1,7 @@
 // The UIKit side of the native renderer. See scene.go for the wire format of
 // muiApply and host.go for the event kinds; the numbers here must match.
 
+#import <CoreText/CoreText.h>
 #import <QuartzCore/QuartzCore.h>
 #import <UIKit/UIKit.h>
 #import <stdatomic.h>
@@ -12,7 +13,7 @@ extern void muiGoEvent(int32_t kind, int32_t slot, float a, float b, float c, fl
 extern void muiGoEdit(int32_t slot, char *s, int n);
 extern void muiGoFrame(void);
 
-enum { EvViewport = 2, EvAction, EvScroll, EvMove, EvDown, EvUp, EvFocus = 10, EvGesture, EvSlide = 14, EvKeyboard, EvCorners };
+enum { EvViewport = 2, EvAction, EvScroll, EvMove, EvDown, EvUp, EvFocus = 10, EvGesture, EvSlide = 14, EvKeyboard, EvCorners, EvAppearance };
 enum { KindGroup = 1, KindClip, KindScroll, KindButton, KindBox, KindText, KindIcon, KindField, KindArea, KindView, KindImage, KindSlider, KindDate };
 enum { OpCreate = 1, OpRemove, OpMove, OpProps, OpBackground, OpForget, OpExit };
 enum {
@@ -1195,11 +1196,20 @@ static void props(UIView<MUIView> *v, uint32_t m, Reader *r) {
   }
 }
 
+// contrast has the status bar and system widgets suit a light background, or
+// a dark one.
+static BOOL onLight;
+static void contrast(BOOL light) {
+  onLight = light;
+  // Of the controller, not the window: that tells what the user has chosen.
+  root.window.rootViewController.overrideUserInterfaceStyle = light ? UIUserInterfaceStyleLight : UIUserInterfaceStyleDark;
+}
+
 static void setBackground(uint32_t c) {
   root.backgroundColor = color(c);
   // Have the status bar and system widgets contrast with it.
   uint32_t light = ((c >> 16) & 255) * 3 + ((c >> 8) & 255) * 6 + (c & 255);
-  root.window.overrideUserInterfaceStyle = light > 1275 ? UIUserInterfaceStyleLight : UIUserInterfaceStyleDark;
+  contrast(light > 1275);
 }
 
 void muiApply(const uint8_t *ops, int n) {
@@ -1291,6 +1301,23 @@ void muiApply(const uint8_t *ops, int n) {
 
 // ---- text --------------------------------------------------------------------
 
+// The names of registered fonts, by what families they were registered as.
+static NSMutableDictionary<NSString *, NSString *> *registered;
+
+void muiRegisterFont(const char *family, int familyLen, const void *data, int n) {
+  if (!registered) registered = [NSMutableDictionary new];
+  CGDataProviderRef p = CGDataProviderCreateWithCFData((__bridge CFDataRef)[NSData dataWithBytes:data length:n]);
+  CGFontRef f = CGFontCreateWithDataProvider(p);
+  CGDataProviderRelease(p);
+  if (!f) return;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations" // what replaces it needs a file
+  CTFontManagerRegisterGraphicsFont(f, NULL);
+#pragma clang diagnostic pop
+  registered[string(family, familyLen)] = CFBridgingRelease(CGFontCopyPostScriptName(f));
+  CGFontRelease(f);
+}
+
 double muiDefineFont(int32_t id, double size, int weight, bool italic, const char *family, int familyLen) {
   if (!fonts) {
     fonts = [NSMutableArray new];
@@ -1303,7 +1330,10 @@ double muiDefineFont(int32_t id, double size, int weight, bool italic, const cha
     if (abs(scale[i].weight - weight) <= 50) w = scale[i].value; // UIFontWeight
   UIFont *f = [UIFont systemFontOfSize:size weight:w];
   UIFontDescriptor *d = f.fontDescriptor;
-  if (familyLen > 0) {
+  NSString *own = registered[string(family, familyLen)];
+  if (own) {
+    d = [UIFontDescriptor fontDescriptorWithName:own size:size];
+  } else if (familyLen > 0) {
     d = [UIFontDescriptor fontDescriptorWithFontAttributes:@{
       UIFontDescriptorFamilyAttribute : string(family, familyLen),
       UIFontDescriptorTraitsAttribute : @{UIFontWeightTrait : @(w)},
@@ -1455,20 +1485,36 @@ void muiRequestFrame(void) {
 }
 @end
 
+// The window, which knows what appearance the user has chosen.
+@interface MUIWindow : UIWindow
+@end
+
+@implementation MUIWindow
+- (void)reportAppearance {
+  UITraitCollection *t = self.traitCollection;
+  CGFloat scale = [[UIFontMetrics defaultMetrics] scaledValueForValue:100 compatibleWithTraitCollection:t] / 100;
+  muiGoEvent(EvAppearance, 0, t.userInterfaceStyle == UIUserInterfaceStyleDark, scale, 0, 0, 0, 0);
+}
+- (void)traitCollectionDidChange:(UITraitCollection *)before {
+  [super traitCollectionDidChange:before];
+  UITraitCollection *t = self.traitCollection;
+  if (t.userInterfaceStyle != before.userInterfaceStyle ||
+      ![t.preferredContentSizeCategory isEqualToString:before.preferredContentSizeCategory])
+    [self reportAppearance];
+}
+@end
+
 @interface MUIScene : UIResponder <UIWindowSceneDelegate>
-@property(nonatomic) UIWindow *window;
+@property(nonatomic) MUIWindow *window;
 @end
 
 @implementation MUIScene
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)o {
-  self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
+  self.window = [[MUIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
   self.window.rootViewController = [MUIController new];
   [self.window makeKeyAndVisible];
-  // The batches applied before there was a window could not style it.
-  CGFloat red, green, blue, alpha;
-  if ([root.backgroundColor getRed:&red green:&green blue:&blue alpha:&alpha])
-    self.window.overrideUserInterfaceStyle =
-        red * 3 + green * 6 + blue > 5 ? UIUserInterfaceStyleLight : UIUserInterfaceStyleDark;
+  contrast(onLight); // which there was no window to tell before
+  [self.window reportAppearance];
 }
 - (void)sceneWillEnterForeground:(UIScene *)scene { wakeFrames(); }
 @end

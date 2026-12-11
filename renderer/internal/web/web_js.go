@@ -53,6 +53,12 @@ func (w *webHost) DefineFont(id int32, f host.Font) float64 {
 	return w.js.Call("defineFont", id, f.Size, f.Weight, f.Italic, f.Family).Float()
 }
 
+func (w *webHost) RegisterFont(family string, data []byte) {
+	b := js.Global().Get("Uint8Array").New(len(data))
+	js.CopyBytesToJS(b, data)
+	w.js.Call("registerFont", family, b)
+}
+
 func (w *webHost) TextWidth(font int32, s string) float64 {
 	return w.js.Call("textWidth", font, s).Float()
 }

@@ -46,7 +46,8 @@ var app struct {
 	running  bool         // main is
 	handler  host.Handler // set during Run
 	stop     chan struct{}
-	viewport *host.Event // latest, until a handler has seen it
+	// the latest of each, until a handler has seen it
+	viewport, appearance, corners *host.Event
 }
 
 type androidHost struct{}
@@ -67,6 +68,11 @@ func chars(s string) (*C.uint16_t, C.int) {
 func (androidHost) DefineFont(id int32, f host.Font) float64 {
 	p, n := chars(f.Family)
 	return float64(C.muiDefineFont(C.int32_t(id), C.double(f.Size), C.int(f.Weight), C.bool(f.Italic), p, n))
+}
+
+func (androidHost) RegisterFont(family string, data []byte) {
+	p, n := chars(family)
+	C.muiRegisterFont(p, n, unsafe.Pointer(unsafe.SliceData(data)), C.int(len(data)))
 }
 
 func (androidHost) TextWidth(font int32, s string) float64 {
@@ -161,9 +167,13 @@ func muiGoEvent(kind, slot C.int32_t, a, b, c, d, e, f C.float) {
 	}
 	app.Lock()
 	h := app.handler
-	if ev.Kind == host.Viewport {
-		// Kept even once delivered, for a main that calls Run again.
+	switch ev.Kind { // kept even once delivered, for a main that calls Run again
+	case host.Viewport:
 		app.viewport = &ev
+	case host.Appearance:
+		app.appearance = &ev
+	case host.Corners:
+		app.corners = &ev
 	}
 	app.Unlock()
 	if h != nil {
@@ -197,11 +207,13 @@ func muiGoFrame() {
 	if seen != h {
 		seen = h
 		app.Lock()
-		v := app.viewport
+		known := []*host.Event{app.appearance, app.corners, app.viewport}
 		app.Unlock()
 		h.Event(host.Event{Kind: host.Attach})
-		if v != nil {
-			h.Event(*v)
+		for _, e := range known {
+			if e != nil {
+				h.Event(*e)
+			}
 		}
 	}
 	h.Frame()

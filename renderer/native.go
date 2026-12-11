@@ -51,6 +51,8 @@ type Native struct {
 	bar   int // room scrollbars take
 
 	keyboard, corners int
+	dark              bool
+	textScale         float64 // of fonts, or 0 if not known
 
 	// input waiting for a frame
 	queue   []nativeEvent
@@ -64,12 +66,13 @@ type Native struct {
 	quit    bool
 	alarm   *time.Timer // requests a frame later
 
-	icons    map[microui.Icon]bool // those the host has been told of
-	images   map[int32]bool
-	fonts    map[Font]fontInfo
-	lastFont Font
-	lastInfo fontInfo // of lastFont; zero until the first lookup
-	widths   [2]map[textKey]int
+	icons      map[microui.Icon]bool // those the host has been told of
+	images     map[int32]bool
+	lastFontID int32
+	fonts      map[Font]fontInfo
+	lastFont   Font
+	lastInfo   fontInfo // of lastFont; zero until the first lookup
+	widths     [2]map[textKey]int
 }
 
 // fontInfo is a font as the host knows it.
@@ -138,12 +141,31 @@ func (n *Native) font(f microui.Font) fontInfo {
 		if def.Weight <= 0 {
 			def.Weight = 400
 		}
-		info.id = int32(len(n.fonts) + 1)
+		if n.textScale > 0 {
+			def.Size *= n.textScale
+		}
+		n.lastFontID++
+		info.id = n.lastFontID
 		info.height = int(math.Ceil(n.host.DefineFont(info.id, host.Font(def))))
 		n.fonts[want] = info
 	}
 	n.lastFont, n.lastInfo = want, info
 	return info
+}
+
+// forgetFonts has every font defined, and all text measured, again.
+func (n *Native) forgetFonts() {
+	clear(n.fonts)
+	clear(n.widths[0])
+	clear(n.widths[1])
+	n.lastInfo = fontInfo{}
+}
+
+// RegisterFont makes the font in a TTF or OTF file available as a Font's
+// Family. Call it before Run, or from the UI.
+func (n *Native) RegisterFont(family string, data []byte) {
+	n.host.RegisterFont(family, data)
+	n.forgetFonts()
 }
 
 // TextWidth measures str as the platform will render it. Results are cached,
@@ -277,6 +299,7 @@ func (n *Native) Poll(ctx *microui.Context) bool {
 	ctx.InputScrollbar(n.bar)
 	ctx.InputKeyboard(n.keyboard)
 	ctx.InputCorners(n.corners)
+	ctx.InputAppearance(n.dark, n.textScale)
 	for _, e := range n.scrolls {
 		ctx.InputWidgetScroll(e.id, e.x, e.y)
 	}
@@ -375,6 +398,10 @@ func (n *Native) event(e host.Event) {
 			n.tick() // now, to move with it
 		}
 		return
+	case host.Appearance:
+		n.dark = e.A != 0
+		n.textScale = min(max(float64(e.B), 0.8), 1.6) // beyond that, layouts break
+		n.forgetFonts()
 	case host.Corners:
 		n.corners = int(math.Round(float64(e.A)))
 	case host.Scrollbar:
@@ -538,6 +565,37 @@ func (n *Native) tick() {
 
 // NativeBackground is the color Native.BG starts at.
 var NativeBackground = microui.Hex(0x101218)
+
+// NativeTheme returns NativeStyle with dark or light colors, and a background
+// to match. To follow what the user has chosen for their device:
+//
+//	func ui(ctx *microui.Context) {
+//	    *ctx.Style, d.BG = renderer.NativeTheme(ctx.Dark())
+//	    ...
+//
+// where d is what NewNative returned.
+func NativeTheme(dark bool) (style microui.Style, background microui.Color) {
+	st := NativeStyle()
+	if dark {
+		return st, NativeBackground
+	}
+	c := &st.Colors
+	c[microui.ColorText] = microui.Hex(0x14161d)
+	c[microui.ColorWindowBG] = microui.Hex(0xffffff)
+	c[microui.ColorTitleBG] = microui.Hex(0xe9ebf0)
+	c[microui.ColorTitleText] = microui.Hex(0x14161d)
+	c[microui.ColorPanelBG] = microui.Hex(0xe9ebf0)
+	c[microui.ColorButton] = microui.Hex(0xb9cdff)
+	c[microui.ColorButtonHover] = microui.Hex(0x2f6bff)
+	c[microui.ColorButtonFocus] = microui.Hex(0x9ab6ff)
+	c[microui.ColorBase] = microui.Hex(0xffffff)
+	c[microui.ColorBaseHover] = microui.Hex(0xf7f8fa)
+	c[microui.ColorBaseFocus] = microui.Hex(0xdfe3ec)
+	c[microui.ColorScrollBase] = microui.Hex(0xe9ebf0)
+	c[microui.ColorScrollThumb] = microui.Hex(0xb6bcc9)
+	c[microui.ColorSelection] = microui.Hex(0xc3d4ff)
+	return st, microui.Hex(0xf2f3f7)
+}
 
 // NativeStyle returns a style for touch screens: finger-sized controls and
 // dark colors that look the same on every platform.

@@ -13,6 +13,9 @@ package host
 type Host interface {
 	// DefineFont makes a font available as id and returns its line height.
 	DefineFont(id int32, f Font) (lineHeight float64)
+	// RegisterFont makes the font in a TTF or OTF file available as family.
+	// data is only valid during the call.
+	RegisterFont(family string, data []byte)
 	// TextWidth measures s in a defined font.
 	TextWidth(font int32, s string) float64
 	// DefineImage makes the image in a PNG, JPEG or GIF file available as id.
@@ -93,6 +96,10 @@ const (
 	Keyboard
 	// Corners: the surface's corners are round, with radius A.
 	Corners
+	// Appearance: the user has chosen dark colors if A is 1, and text B times
+	// as large as usual. Also sent when fonts change for another reason, such
+	// as one having been loaded.
+	Appearance
 )
 
 // Event is something that happened on the platform, in layout units.

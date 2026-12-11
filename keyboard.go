@@ -1,7 +1,8 @@
 package microui
 
 // This file is about what is visible: the parts of the surface that the
-// on-screen keyboard and rounded corners leave, and where things are on it.
+// on-screen keyboard and rounded corners leave, where things are on it, and
+// how the user likes it to look.
 //
 // As the keyboard comes and goes, or follows a finger that drags it away,
 // renderers with native widgets lay the UI out anew in step with it. So
@@ -22,6 +23,25 @@ func (c *Context) InputCorners(radius int) { c.corners = max(radius, 0) }
 // KeyboardOver to have the keyboard come up over the UI instead, and decide
 // what moves with BeginKeyboardAware or KeyboardOverlap.
 func (c *Context) Keyboard() int { return c.keyboard }
+
+// InputAppearance reports whether the user has chosen dark colors, and how
+// much larger than usual they want text.
+func (c *Context) InputAppearance(dark bool, textScale float64) {
+	c.dark, c.textScale = dark, textScale
+}
+
+// Dark reports whether the user has chosen dark colors for their device. It
+// is up to the UI to oblige; with native widgets, renderer.NativeTheme helps.
+func (c *Context) Dark() bool { return c.dark }
+
+// TextScale returns how much larger than usual the user wants text: 1 is as
+// usual. Renderers with native widgets scale fonts by it already.
+func (c *Context) TextScale() float64 {
+	if c.textScale <= 0 {
+		return 1
+	}
+	return c.textScale
+}
 
 // Visible returns the part of the surface that the keyboard leaves visible.
 func (c *Context) Visible() Rect {

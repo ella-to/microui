@@ -2,7 +2,7 @@ package ios
 
 /*
 #cgo CFLAGS: -fobjc-arc -Wall
-#cgo LDFLAGS: -framework UIKit -framework Foundation -framework QuartzCore -framework CoreGraphics
+#cgo LDFLAGS: -framework UIKit -framework Foundation -framework QuartzCore -framework CoreGraphics -framework CoreText
 #include "host_ios.h"
 */
 import "C"
@@ -37,6 +37,11 @@ func chars(s string) (*C.char, C.int) {
 func (iosHost) DefineFont(id int32, f host.Font) float64 {
 	p, n := chars(f.Family)
 	return float64(C.muiDefineFont(C.int32_t(id), C.double(f.Size), C.int(f.Weight), C.bool(f.Italic), p, n))
+}
+
+func (iosHost) RegisterFont(family string, data []byte) {
+	p, n := chars(family)
+	C.muiRegisterFont(p, n, unsafe.Pointer(unsafe.SliceData(data)), C.int(len(data)))
 }
 
 func (iosHost) TextWidth(font int32, s string) float64 {

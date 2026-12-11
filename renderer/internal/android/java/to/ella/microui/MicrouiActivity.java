@@ -1,6 +1,7 @@
 package to.ella.microui;
 
 import android.app.Activity;
+import android.content.res.Configuration;
 import android.os.Bundle;
 
 /** The app: one full-window surface drawn by the Go program in libmicroui.so. */
@@ -10,6 +11,12 @@ public class MicrouiActivity extends Activity {
         super.onCreate(state);
         System.loadLibrary("microui");
         Host.attach(this);
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration c) {
+        super.onConfigurationChanged(c);
+        Host.appearance();
     }
 
     @Override

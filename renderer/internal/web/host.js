@@ -5,7 +5,7 @@ globalThis.microuiHost = function () {
   "use strict";
 
   const VIEWPORT = 2, ACTION = 3, SCROLL = 4, MOVE = 5, DOWN = 6, UP = 7, SCROLLBAR = 8,
-    EDIT = 9, FOCUS = 10, GESTURE = 11, BACK = 12, URL_IS = 13, SLIDE = 14, KEYBOARD = 15;
+    EDIT = 9, FOCUS = 10, GESTURE = 11, BACK = 12, URL_IS = 13, SLIDE = 14, KEYBOARD = 15, APPEARANCE = 17;
   const GROUP = 1, CLIP = 2, SCROLLER = 3, BUTTON = 4, BOX = 5, TEXT = 6, ICON = 7,
     FIELD = 8, AREA = 9, VIEW = 10, IMAGE = 11,
     SLIDER = 12, DATE = 13;
@@ -103,6 +103,19 @@ globalThis.microuiHost = function () {
     const f = { css: `${italic ? "italic " : ""}${weight} ${size}px ${face}`, height: Math.ceil(size * 1.25) };
     fonts[id] = f;
     return f.height;
+  }
+
+  const darkColors = matchMedia("(prefers-color-scheme: dark)");
+
+  function appearance() {
+    const size = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+    send(APPEARANCE, 0, darkColors.matches ? 1 : 0, size / 16);
+  }
+
+  function registerFont(family, bytes) {
+    const f = new FontFace(family, bytes);
+    document.fonts.add(f);
+    f.load().then(appearance, (e) => console.error("microui: cannot load font", family, e));
   }
 
   function textWidth(id, s) {
@@ -706,10 +719,12 @@ globalThis.microuiHost = function () {
     on(window, "pointerup pointercancel", pointer(UP));
     new ResizeObserver(viewport).observe(root);
     if (window.visualViewport) on(window.visualViewport, "resize scroll", viewport);
+    darkColors.addEventListener("change", appearance, { signal: off.signal });
+    appearance();
     viewport();
   }
 
   function stop() { off.abort(); emit = () => {}; }
 
-  return { setURL, defineFont, textWidth, defineIcon, defineImage, setClipboard, apply, listen, stop };
+  return { registerFont, setURL, defineFont, textWidth, defineIcon, defineImage, setClipboard, apply, listen, stop };
 };
