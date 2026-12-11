@@ -1607,6 +1607,7 @@ dragged.) See `examples/native/chat`. Where you want other than that:
 | `ctx.KeyboardOverlap(r)` | how much of the bottom of `r` it covers |
 | `ctx.KeyboardOver = true` | have it come up over the UI, and |
 | `ctx.BeginKeyboardAware(name)` | but for this view, which shrinks to stay clear |
+| `ctx.KeepKeyboard = true` | have tapping elsewhere leave it up; dragging still takes it away |
 | `ctx.MeasureText(s, width)` | how large wrapped text is |
 
 `examples/native/keyboard` shows them.

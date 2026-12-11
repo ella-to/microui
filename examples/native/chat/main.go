@@ -5,6 +5,7 @@
 //     the same animation.
 //   - Drag the messages down over the keyboard and it follows your finger,
 //     with the field on top of it; let go and it goes away or comes back.
+//     Nothing else puts it away: not sending a message, nor tapping one.
 //   - The messages stay where they are relative to the end of the list, and a
 //     new one scrolls into view if you are there.
 //
@@ -37,6 +38,7 @@ type app struct {
 	typing   bool
 	sent     bool           // a message, just now
 	nav      microui.Router // of just the one screen
+	field    microui.ID     // the text field
 
 	replies    chan string // from the one at the other end
 	replyTime  time.Duration
@@ -81,6 +83,8 @@ func (a *app) ui(ctx *microui.Context) {
 		a.typing = false
 	default:
 	}
+	// The keyboard stays up until it is dragged away.
+	ctx.KeepKeyboard = true
 	ctx.Route(&a.nav, func(string) {
 		ctx.NavBar("Ada Lovelace", nil)
 
@@ -105,11 +109,14 @@ func (a *app) ui(ctx *microui.Context) {
 		ctx.LayoutRow([]int{-1}, composer)
 		ctx.BeginView("composer", microui.View{Padding: st.Spacing, Fill: st.Colors[microui.ColorTitleBG]})
 		ctx.LayoutRow([]int{microui.Fr(1), field}, field)
+		typing := a.field != 0 && ctx.Focus() == a.field
 		res := ctx.TextField(&a.draft, microui.TextField{Hint: "Message", Return: microui.ReturnSend})
-		id := ctx.LastID()
+		a.field = ctx.LastID()
 		if ctx.ButtonEx("", microui.IconSend, microui.OptAlignCenter).Submitted() || res.Submitted() {
 			a.send()
-			ctx.SetFocus(id) // keep typing
+			if typing {
+				ctx.SetFocus(a.field) // go on
+			}
 		}
 		ctx.EndView()
 	})
