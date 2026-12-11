@@ -36,6 +36,11 @@ type app struct {
 	anim  animState
 	liked bool
 	modal modalState
+	set   settings
+	look  look
+
+	// setTheme has ctx use a dark or a light theme.
+	setTheme func(ctx *microui.Context, dark bool)
 
 	nav microui.Router
 	tab int
@@ -69,11 +74,13 @@ var pages = []struct {
 	draw        func(*app, *microui.Context)
 }{
 	{"/buttons", "Text and buttons", microui.IconPlay, (*app).buttons},
+	{"/controls", "Controls", microui.IconSettings, (*app).controls},
 	{"/input", "Text input", microui.IconEdit, (*app).input},
 	{"/animation", "Animation and gestures", microui.IconStar, (*app).animation},
 	{"/pictures", "Images and icons", microui.IconImage, (*app).pictures},
 	{"/modals", "Dialogs, sheets and menus", microui.IconCopy, (*app).modals},
 	{"/layout", "Layout", microui.IconMenu, (*app).layout},
+	{"/appearance", "Appearance", microui.IconSun, (*app).appearance},
 	{"/list", "A long list", microui.IconFile, (*app).list},
 }
 
@@ -84,6 +91,9 @@ func (a *app) ui(ctx *microui.Context) {
 		a.saving = false
 		a.status = "Saved"
 	default:
+	}
+	if a.setTheme != nil {
+		a.setTheme(ctx, !a.look.system || ctx.Dark())
 	}
 	ctx.Style.Look = microui.LookThemed
 	if a.platform {
@@ -139,6 +149,74 @@ func row(ctx *microui.Context, title string, icon microui.Icon) bool {
 	ctx.Icon(microui.IconForward)
 	ctx.EndView()
 	return res.Submitted()
+}
+
+// settings is what the controls page edits.
+type settings struct {
+	wifi, agree bool
+	size        string
+	day         int
+	color       int
+	volume      float64
+	level       int
+	date        time.Time
+}
+
+func (a *app) controls(ctx *microui.Context) {
+	s := &a.set
+	if s.date.IsZero() {
+		s.date, s.size, s.volume, s.level = time.Now(), "M", 0.5, 3
+	}
+	ctx.LayoutRow([]int{-1}, 0)
+	ctx.Switch("Wi-Fi", &s.wifi)
+	ctx.Checkbox("I agree to everything", &s.agree)
+	ctx.LayoutRow([]int{microui.Fr(1), microui.Fr(1), microui.Fr(1)}, 0)
+	for _, size := range []string{"S", "M", "L"} {
+		ctx.Radio(size, &s.size, size)
+	}
+	ctx.LayoutRow([]int{-1}, 0)
+	ctx.Segments(&s.day, "Day", "Week", "Month")
+	ctx.Select(&s.color, "Red", "Green", "Blue")
+	ctx.DatePicker(&s.date)
+
+	ctx.LayoutRow([]int{microui.Fr(3), microui.Fr(1)}, 0)
+	ctx.Slider(&s.volume, 0, 1)
+	ctx.LabelEx(strconv.Itoa(int(s.volume*100))+"%", microui.OptAlignRight)
+	ctx.Slider(&s.level, 1, 5)
+	ctx.LabelEx("Level "+strconv.Itoa(s.level), microui.OptAlignRight)
+	ctx.LayoutRow([]int{-1}, 0)
+	ctx.Progress(s.volume)
+	ctx.Divider()
+	ctx.ListRow("A row of a list", "with a detail", microui.IconStar, true)
+	ctx.ListRow("A row whose title is much too long to fit on a telephone", "detail", 0, false)
+}
+
+// look is what the appearance page edits.
+type look struct {
+	system bool // follow the device's setting
+}
+
+func (a *app) appearance(ctx *microui.Context) {
+	ctx.LayoutRow([]int{-1}, 0)
+	ctx.Switch("Follow the device's dark mode", &a.look.system)
+	mode := "light"
+	if ctx.Dark() {
+		mode = "dark"
+	}
+	ctx.ListRow("The device is in", mode+" mode", microui.IconMoon, false)
+	ctx.ListRow("Text size", strconv.FormatFloat(ctx.TextScale(), 'f', 2, 64), microui.IconEdit, false)
+
+	// As many tiles in a row as fit.
+	unit := ctx.Style.Size.X
+	ctx.LayoutGrid(unit, unit)
+	for i := range 12 {
+		ctx.PushID(i)
+		ctx.BeginView("tile", microui.View{Fill: ctx.Style.Colors[microui.ColorBase], Radius: ctx.Style.Radius, Shadow: 8})
+		ctx.LayoutRow([]int{-1}, -1)
+		ctx.LabelEx(strconv.Itoa(i+1), microui.OptAlignCenter)
+		ctx.EndView()
+		ctx.PopID()
+	}
 }
 
 // modalState is what the modals page has open.
@@ -533,18 +611,16 @@ func (a *app) layout(ctx *microui.Context) {
 	ctx.LayoutEndColumn()
 }
 
-const rows = 1000
+const rows = 100_000
 
 func (a *app) list(ctx *microui.Context) {
-	ctx.LayoutRow([]int{microui.Fr(1), ctx.Style.Size.X}, 0)
-	for i := range rows {
+	for i := range ctx.Rows(rows, 0) {
 		ctx.PushID(i)
+		detail := ""
 		if i == a.opened {
-			ctx.Label("Row " + strconv.Itoa(i) + " (opened)")
-		} else {
-			ctx.Label("Row " + strconv.Itoa(i))
+			detail = "opened"
 		}
-		if ctx.Button("Open").Submitted() {
+		if ctx.ListRow("Row "+strconv.Itoa(i), detail, 0, true).Submitted() {
 			a.opened = i
 		}
 		ctx.PopID()
@@ -557,6 +633,11 @@ func main() {
 		log.Fatal(err)
 	}
 	a := newApp(func() { renderer.Invalidate(d) })
+	if n, ok := d.(*renderer.Native); ok {
+		a.setTheme = func(ctx *microui.Context, dark bool) {
+			*ctx.Style, n.BG = renderer.NativeTheme(dark)
+		}
+	}
 	if err := renderer.Run(d, a.ui); err != nil {
 		log.Fatal(err)
 	}

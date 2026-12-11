@@ -35,12 +35,12 @@ func (c *Context) Switch(label string, on *bool) Result {
 	knob.W = max(knob.H, 2)
 	fill := st.Colors[ColorBaseFocus]
 	if *on {
-		fill = st.Colors[ColorButton]
+		fill = st.Colors[ColorButtonHover]
 		knob.X = track.X + track.W - inset - knob.W
 	}
 	motion := Motion{Change: true, Duration: quick}
 	c.part(id, "!track", track, View{Fill: fill, Radius: h, Motion: motion})
-	c.part(id, "!knob", knob, View{Fill: st.Colors[ColorText], Radius: h, Motion: motion})
+	c.part(id, "!knob", knob, View{Fill: Hex(0xffffff), Shadow: 3, Radius: h, Motion: motion})
 	label = c.ellipsis(label, max(track.X-r.X-st.Padding, 0))
 	c.drawInk(label, Rect{X: r.X, Y: r.Y, W: r.W - w, H: r.H})
 	c.placeView(r)
@@ -74,11 +74,11 @@ func (c *Context) viewCheckbox(id ID, r Rect, label string, on *bool) Result {
 	box := Rect{X: r.X, Y: r.Y + (r.H-size)/2, W: size, H: size}
 	v := View{Radius: size / 4, Motion: Motion{Change: true, Duration: quick}, Fill: st.Colors[ColorBaseFocus]}
 	if *on {
-		v.Fill = st.Colors[ColorButton]
+		v.Fill = st.Colors[ColorButtonHover]
 	}
 	c.part(id, "!box", box, v)
 	if *on {
-		c.DrawIcon(IconCheck, box, st.Colors[ColorText])
+		c.DrawIcon(IconCheck, box, Hex(0xffffff))
 	}
 	c.drawInk(c.ellipsis(label, r.W-size-st.Padding), Rect{X: r.X + size + st.Padding, Y: r.Y, W: r.W - size - st.Padding, H: r.H})
 	c.placeView(r)
@@ -109,7 +109,7 @@ func (c *Context) Radio[T comparable](label string, choice *T, value T) Result {
 		ring := Rect{X: r.X, Y: r.Y + (r.H-size)/2, W: size, H: size}
 		motion := Motion{Change: true, Duration: quick}
 		c.part(id, "!ring", ring, View{Radius: size, Fill: st.Colors[ColorBaseFocus], Motion: motion})
-		dot := View{Radius: size, Fill: st.Colors[ColorButton], Motion: motion, Scale: 0.01, Fade: 1}
+		dot := View{Radius: size, Fill: st.Colors[ColorButtonHover], Motion: motion, Scale: 0.01, Fade: 1}
 		if on {
 			dot.Scale, dot.Fade = 1, 0
 		}
@@ -179,7 +179,7 @@ func (c *Context) Progress(value float64) {
 	// Where it is among its siblings is all that tells it apart.
 	id := hashUint64(c.idSeed(), uint64(r.Y-c.getLayout().body.Y)<<32|uint64(uint32(r.X)))
 	c.part(id, "!bar", bar, View{Fill: st.Colors[ColorBaseFocus], Radius: h, Role: RoleImage, Label: formatNumber(c, id, int(value*100+0.5), "%d%%")})
-	c.part(id, "!done", done, View{Fill: st.Colors[ColorButton], Radius: h, Motion: Motion{Change: true}})
+	c.part(id, "!done", done, View{Fill: st.Colors[ColorButtonHover], Radius: h, Motion: Motion{Change: true}})
 }
 
 // Spinner draws something turning, for work that takes who knows how long.

@@ -172,6 +172,18 @@ func TestPages(t *testing.T) {
 	}
 }
 
+func TestControls(t *testing.T) {
+	a, frame, ctx := testApp(80, 120, "/controls")
+	frame()
+	click(t, ctx, frame, "Wi-Fi")
+	click(t, ctx, frame, "Week")
+	click(t, ctx, frame, "Red")
+	click(t, ctx, frame, "Blue")
+	if s := a.set; !s.wifi || s.day != 1 || s.color != 2 {
+		t.Fatalf("settings are %+v", s)
+	}
+}
+
 func TestModals(t *testing.T) {
 	a, frame, ctx := testApp(80, 60, "/modals")
 	frame()
