@@ -1,0 +1,110 @@
+package microui
+
+// This file is about what is visible: the parts of the surface that the
+// on-screen keyboard and rounded corners leave, and where things are on it.
+//
+// As the keyboard comes and goes, or follows a finger that drags it away,
+// renderers with native widgets lay the UI out anew in step with it. So
+// whatever depends on Keyboard, SafeArea or Visible moves along with the
+// keyboard, with nothing to animate.
+
+// InputKeyboard reports how much of the bottom of the surface the on-screen
+// keyboard covers.
+func (c *Context) InputKeyboard(height int) { c.keyboard = max(height, 0) }
+
+// InputCorners reports the radius of the surface's rounded corners.
+func (c *Context) InputCorners(radius int) { c.corners = max(radius, 0) }
+
+// Keyboard returns how much of the bottom of the surface the on-screen
+// keyboard covers, or 0 if it is away.
+//
+// SafeArea excludes that already, so screens shrink to stay clear of it. Set
+// KeyboardOver to have the keyboard come up over the UI instead, and decide
+// what moves with BeginKeyboardAware or KeyboardOverlap.
+func (c *Context) Keyboard() int { return c.keyboard }
+
+// Visible returns the part of the surface that the keyboard leaves visible.
+func (c *Context) Visible() Rect {
+	v := c.viewport
+	v.H = max(v.H-c.keyboard, 0)
+	return v
+}
+
+// Corners returns the radius of the surface's own rounded corners, or 0 if
+// they are square or it is not known: for putting things in them.
+func (c *Context) Corners() int { return c.corners }
+
+// KeyboardOverlap returns how much of the bottom of r, a rectangle of the
+// current layout such as LastRect, the keyboard covers.
+func (c *Context) KeyboardOverlap(r Rect) int {
+	bottom := r.Y + r.H - c.widgetShift.Y
+	return clampI(bottom-(c.viewport.H-c.keyboard), 0, max(r.H, 0))
+}
+
+// BeginKeyboardAware begins a view that fills the rest of the layout but for
+// what the keyboard covers: what is in it moves up as the keyboard comes, and
+// down as it goes. It matters where KeyboardOver is set; elsewhere screens are
+// clear of the keyboard anyway. Always call EndKeyboardAware.
+func (c *Context) BeginKeyboardAware(name string) {
+	c.layoutRowSingle(-1, -1)
+	r := c.LayoutNext()
+	r.H -= c.KeyboardOverlap(r)
+	c.PushID(name)
+	c.beginView(c.lastID, r, &View{Padding: -1})
+}
+
+// EndKeyboardAware ends a view begun with BeginKeyboardAware.
+func (c *Context) EndKeyboardAware() {
+	c.endView()
+	c.PopID()
+}
+
+// ViewRect returns where on the surface the view begun with name, in the
+// same scope, was in the last frame it was drawn. It reports false if it
+// never was.
+func (c *Context) ViewRect(name string) (Rect, bool) {
+	v, ok := c.views[hashString(c.idSeed(), name)]
+	v.rect.X -= c.widgetShift.X
+	v.rect.Y -= c.widgetShift.Y
+	return v.rect, ok
+}
+
+// MeasureText returns how large s is in the current font, wrapped as Text
+// wraps it to fit width: as wide as its longest line, and as tall as them
+// all.
+func (c *Context) MeasureText(s string, width int) Vec2 {
+	font, st := c.Style.Font, c.Style
+	gap := st.Spacing
+	if st.LineSpacing != 0 {
+		gap = max(st.LineSpacing, 0)
+	}
+	lines, widest := 0, 0
+	space := c.TextWidth(font, " ")
+	for start := 0; start <= len(s); {
+		end := start
+		for end < len(s) && s[end] != '\n' {
+			end++
+		}
+		lines++
+		x := 0                             // how wide the line is so far, with a space after each word
+		lineStart, lineEnd := start, start // what is on it
+		for p := start; p <= end; {
+			q := p
+			for q < end && s[q] != ' ' {
+				q++
+			}
+			w := c.TextWidth(font, s[p:q])
+			if lineEnd > lineStart && x+w > width {
+				lines++
+				x, lineStart = 0, p
+			}
+			x += w
+			lineEnd = q
+			widest = max(widest, x)
+			x += space
+			p = q + 1
+		}
+		start = end + 1
+	}
+	return Vec2{X: widest, Y: lines*c.TextHeight(font) + (lines-1)*gap}
+}

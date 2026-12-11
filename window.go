@@ -15,6 +15,7 @@ func (c *Context) popContainer() {
 // scrollbarV adds the vertical scrollbar for cnt, shrinking and scrolling body.
 func (c *Context) scrollbarV(cnt *Container, b *Rect, cs Vec2) {
 	maxscroll := cs.Y - b.H
+	c.stickToEnd(cnt, max(maxscroll, 0))
 	if maxscroll > 0 && b.H > 0 {
 		id := c.getIDString("!scrollbary")
 		base := *b
@@ -319,6 +320,7 @@ func (c *Context) BeginPanelEx(name string, opt Option) {
 	id := c.lastID
 	cnt := c.getContainer(id, opt)
 	cnt.Rect = c.LayoutNext()
+	cnt.sticky = opt.has(OptStickBottom)
 	if !opt.has(OptNoFrame) {
 		c.DrawFrame(c, cnt.Rect, ColorPanelBG)
 	}

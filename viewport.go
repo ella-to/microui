@@ -18,9 +18,13 @@ func (c *Context) InputViewport(w, h int, safe Insets) {
 // Viewport returns the whole surface.
 func (c *Context) Viewport() Rect { return c.viewport }
 
-// SafeArea returns the part of the surface not covered by system chrome.
+// SafeArea returns the part of the surface not covered by system chrome, or
+// by the on-screen keyboard unless KeyboardOver is set.
 func (c *Context) SafeArea() Rect {
 	v, s := c.viewport, c.safeArea
+	if !c.KeyboardOver {
+		s.Bottom = max(s.Bottom, c.keyboard)
+	}
 	return Rect{
 		X: v.X + s.Left,
 		Y: v.Y + s.Top,

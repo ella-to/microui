@@ -274,6 +274,10 @@ const (
 	OptPassword
 	// OptLoading makes a button show a spinner and ignore presses.
 	OptLoading
+	// OptStickBottom keeps a scrolled container's view of its end as it or what
+	// is in it changes size, as chats do: at the very end, what is added comes
+	// into view.
+	OptStickBottom
 )
 
 // has reports whether opt contains flag.

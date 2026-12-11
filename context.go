@@ -29,6 +29,12 @@ type Container struct {
 
 	// inner is the part of Body that native scrollbars leave for content.
 	inner Vec2
+
+	// end is how far from its end a container with OptStickBottom was scrolled.
+	end        int
+	lastScroll int // where it was put
+	sticky     bool
+	started    bool
 }
 
 // textEdit is the editing state (caret, selection, horizontal scroll) of the
@@ -76,6 +82,10 @@ type Context struct {
 	// SetClipboard puts text on the system clipboard; nil if there is none.
 	// renderer.Connect sets it. Call Copy rather than this.
 	SetClipboard func(text string)
+
+	// KeyboardOver has the on-screen keyboard cover the UI, rather than SafeArea
+	// shrink to stay clear of it.
+	KeyboardOver bool
 
 	// SetURL shows path as a browser's address, delta screens further on (or
 	// back, if negative) in its history; nil if there is no browser.
@@ -172,6 +182,8 @@ type Context struct {
 
 	viewport    Rect
 	safeArea    Insets
+	keyboard    int
+	corners     int
 	frameWanted bool
 }
 

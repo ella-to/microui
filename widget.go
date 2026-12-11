@@ -437,11 +437,29 @@ func (c *Context) endWidgetBody(cnt *Container) {
 	if w.Kind == WidgetScroll {
 		l, pad := c.getLayout(), c.Style.Padding
 		w.Content = Vec2{X: max(l.max.X-l.body.X, 0) + pad*2, Y: max(l.max.Y-l.body.Y, 0) + pad*2}
+		c.stickToEnd(cnt, max(w.Content.Y-cnt.inner.Y, 0))
 		cnt.Scroll.X = clampI(cnt.Scroll.X, 0, max(w.Content.X-cnt.inner.X, 0))
 		cnt.Scroll.Y = clampI(cnt.Scroll.Y, 0, max(w.Content.Y-cnt.inner.Y, 0))
 		w.Scroll = cnt.Scroll
 	}
 	c.endWidgetScope(cnt.widget)
+}
+
+// stickToEnd keeps a container with OptStickBottom as far from its end as it
+// was, given how far it can now be scrolled.
+func (c *Context) stickToEnd(cnt *Container, limit int) {
+	if !cnt.sticky {
+		return
+	}
+	if cnt.started {
+		// Scrolled by the user since: so that is where it should stay.
+		if moved := cnt.Scroll.Y - cnt.lastScroll; moved != 0 {
+			cnt.end = max(cnt.end-moved, 0)
+		}
+	}
+	cnt.started = true
+	cnt.Scroll.Y = max(limit-cnt.end, 0)
+	cnt.lastScroll = cnt.Scroll.Y
 }
 
 // endWidgetScope emits the end command for widget i and restores the state its
