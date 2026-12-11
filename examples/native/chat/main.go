@@ -126,6 +126,9 @@ func (a *app) bubble(ctx *microui.Context, i int) {
 
 	ctx.LayoutRow([]int{-1}, size.Y+2*pad)
 	r := ctx.LayoutNext()
+	if r.Intersect(ctx.GetClipRect()).Empty() {
+		return // far out of sight: its room is all it takes
+	}
 	v := microui.View{Fill: st.Colors[microui.ColorBase], Radius: 18, Padding: pad}
 	box := microui.Rect{X: r.X, Y: r.Y, W: size.X + 2*pad, H: r.H}
 	if m.mine {
