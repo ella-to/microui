@@ -68,6 +68,7 @@ type Native struct {
 
 	icons      map[microui.Icon]bool // those the host has been told of
 	images     map[int32]bool
+	newFonts   []newFont
 	lastFontID int32
 	fonts      map[Font]fontInfo
 	lastFont   Font
@@ -164,8 +165,15 @@ func (n *Native) forgetFonts() {
 // RegisterFont makes the font in a TTF or OTF file available as a Font's
 // Family. Call it before Run, or from the UI.
 func (n *Native) RegisterFont(family string, data []byte) {
-	n.host.RegisterFont(family, data)
-	n.forgetFonts()
+	// Not before the platform's UI is up, and on its thread.
+	n.newFonts = append(n.newFonts, newFont{family, data})
+	n.host.RequestFrame()
+}
+
+// newFont is a font the host has yet to be told of.
+type newFont struct {
+	family string
+	data   []byte
 }
 
 // TextWidth measures str as the platform will render it. Results are cached,
@@ -296,6 +304,11 @@ func (n *Native) Poll(ctx *microui.Context) bool {
 	if n.quit {
 		return true
 	}
+	for _, f := range n.newFonts {
+		n.host.RegisterFont(f.family, f.data)
+		n.forgetFonts()
+	}
+	n.newFonts = nil
 	ctx.InputScrollbar(n.bar)
 	ctx.InputKeyboard(n.keyboard)
 	ctx.InputCorners(n.corners)
