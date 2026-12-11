@@ -77,6 +77,15 @@ func (androidHost) Apply(ops []byte) {
 	C.muiApply(unsafe.Pointer(unsafe.SliceData(ops)), C.int(len(ops)))
 }
 
+func (androidHost) DefineImage(id int32, data []byte) {
+	C.muiDefineImage(C.int32_t(id), unsafe.Pointer(unsafe.SliceData(data)), C.int(len(data)))
+}
+
+func (androidHost) DefineIcon(id int32, path string, solid bool) {
+	p, n := chars(path)
+	C.muiDefineIcon(C.int32_t(id), p, n, C.bool(solid))
+}
+
 func (androidHost) SetClipboard(text string) {
 	p, n := chars(text)
 	C.muiSetClipboard(p, n)

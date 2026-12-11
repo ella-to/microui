@@ -4,13 +4,19 @@ import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Log;
+import android.util.LruCache;
+import android.util.SparseArray;
 import android.view.Choreographer;
 import android.view.View;
 import android.view.ViewGroup;
@@ -19,11 +25,20 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * The Android side of the native renderer: owns the surface and applies the batches that package
@@ -36,7 +51,7 @@ final class Host {
 
     static final int KIND_SCROLL = 3, KIND_BUTTON = 4;
     static final int KIND_BOX = 5, KIND_TEXT = 6, KIND_ICON = 7;
-    static final int KIND_FIELD = 8, KIND_AREA = 9, KIND_VIEW = 10;
+    static final int KIND_FIELD = 8, KIND_AREA = 9, KIND_VIEW = 10, KIND_IMAGE = 11;
 
     static final int LOADING = 1, DISABLED = 2, PLATFORM_LOOK = 4, CENTER = 8, RIGHT = 16;
     static final int FOCUSED = 32, INERT = 64, PRESSABLE = 128, LONG_PRESS = 256, CLIPPED = 512;
@@ -215,6 +230,106 @@ final class Host {
         }
         fonts.set(id, f);
         return (m.descent - m.ascent) / density;
+    }
+
+    /** An icon, in a 24 by 24 box. */
+    static final class IconPath {
+        final Path path = new Path();
+        boolean solid;
+    }
+
+    static final SparseArray<IconPath> icons = new SparseArray<>();
+
+    /** Makes an icon of the commands M x y, L x y, C x y x y x y and Z. */
+    static void defineIcon(int id, String path, boolean solid) {
+        IconPath icon = new IconPath();
+        icon.solid = solid;
+        Matcher m = Pattern.compile("([MLCZ])([^MLCZ]*)").matcher(path);
+        while (m.find()) {
+            String[] s = m.group(2).trim().split("\\s+");
+            float[] v = new float[6];
+            for (int i = 0; i < s.length && i < 6 && !s[i].isEmpty(); i++) {
+                v[i] = Float.parseFloat(s[i]);
+            }
+            switch (m.group(1).charAt(0)) {
+                case 'M':
+                    icon.path.moveTo(v[0], v[1]);
+                    break;
+                case 'L':
+                    icon.path.lineTo(v[0], v[1]);
+                    break;
+                case 'C':
+                    icon.path.cubicTo(v[0], v[1], v[2], v[3], v[4], v[5]);
+                    break;
+                default:
+                    icon.path.close();
+            }
+        }
+        icons.put(id, icon);
+    }
+
+    static final SparseArray<Bitmap> images = new SparseArray<>();
+
+    static void defineImage(int id, ByteBuffer data) {
+        byte[] b = new byte[data.remaining()];
+        data.get(b);
+        images.put(id, BitmapFactory.decodeByteArray(b, 0, b.length));
+    }
+
+    /** Images loaded lately, by address. */
+    private static final LruCache<String, Bitmap> loaded =
+            new LruCache<String, Bitmap>((int) Math.min(Runtime.getRuntime().maxMemory() / 8, 64 << 20)) {
+                @Override
+                protected int sizeOf(String url, Bitmap b) {
+                    return b.getByteCount();
+                }
+            };
+
+    private static final ExecutorService loaders = Executors.newFixedThreadPool(4);
+
+    interface Loaded {
+        void show(Bitmap b, boolean late);
+    }
+
+    /** Loads an image and shows it, at once if it can; width is roughly how wide it will be. */
+    static void load(String url, int width, Loaded then) {
+        Bitmap have = loaded.get(url);
+        if (have != null) {
+            then.show(have, false);
+            return;
+        }
+        loaders.execute(
+                () -> {
+                    try {
+                        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                        c.setConnectTimeout(15000);
+                        c.setReadTimeout(30000);
+                        byte[] data;
+                        try (InputStream in = c.getInputStream()) {
+                            ByteArrayOutputStream out = new ByteArrayOutputStream();
+                            byte[] part = new byte[16384];
+                            for (int n; (n = in.read(part)) > 0; ) {
+                                out.write(part, 0, n);
+                            }
+                            data = out.toByteArray();
+                        }
+                        // Decode it no larger than need be.
+                        BitmapFactory.Options o = new BitmapFactory.Options();
+                        o.inJustDecodeBounds = true;
+                        BitmapFactory.decodeByteArray(data, 0, data.length, o);
+                        o.inJustDecodeBounds = false;
+                        for (o.inSampleSize = 1; width > 0 && o.outWidth / (o.inSampleSize * 2) >= width; ) {
+                            o.inSampleSize *= 2;
+                        }
+                        Bitmap b = BitmapFactory.decodeByteArray(data, 0, data.length, o);
+                        if (b != null) {
+                            loaded.put(url, b);
+                            main.post(() -> then.show(b, true));
+                        }
+                    } catch (IOException | RuntimeException e) {
+                        Log.i("microui", "cannot load " + url + ": " + e);
+                    }
+                });
     }
 
     static void setClipboard(String s) {

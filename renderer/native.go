@@ -61,6 +61,8 @@ type Native struct {
 	changed bool // the current tick changed the screen
 	quit    bool
 
+	icons    map[microui.Icon]bool // those the host has been told of
+	images   map[int32]bool
 	fonts    map[Font]fontInfo
 	lastFont Font
 	lastInfo fontInfo // of lastFont; zero until the first lookup
@@ -86,6 +88,8 @@ func newNative(h host.Host) *Native {
 	return &Native{
 		BG:     NativeBackground,
 		host:   h,
+		icons:  map[microui.Icon]bool{},
+		images: map[int32]bool{},
 		fonts:  map[Font]fontInfo{},
 		widths: [2]map[textKey]int{{}, {}},
 	}
@@ -193,17 +197,32 @@ func (n *Native) DrawText(font microui.Font, str string, pos microui.Vec2, color
 
 // DrawIcon adds a built-in icon.
 func (n *Native) DrawIcon(id microui.Icon, rect microui.Rect, color microui.Color) {
+	if !n.icons[id] {
+		n.icons[id] = true
+		path, solid := id.Path()
+		n.host.DefineIcon(int32(id), path, solid)
+	}
 	n.scene.Icon(id, rect, color)
 }
 
 // Widgets implements NativeRenderer.
 func (n *Native) Widgets() microui.WidgetSet {
 	return microui.Widgets(microui.WidgetGroup, microui.WidgetClip, microui.WidgetScroll,
-		microui.WidgetButton, microui.WidgetTextbox, microui.WidgetTextarea, microui.WidgetView)
+		microui.WidgetButton, microui.WidgetTextbox, microui.WidgetTextarea, microui.WidgetView, microui.WidgetImage)
 }
 
 // DrawWidget implements NativeRenderer.
-func (n *Native) DrawWidget(w *microui.Widget) { n.scene.Control(w, n.font(w.Font).id) }
+func (n *Native) DrawWidget(w *microui.Widget) {
+	if w.Kind != microui.WidgetImage {
+		n.scene.Control(w, n.font(w.Font).id)
+		return
+	}
+	if id := w.Image.ID(); w.Image.URL() == "" && !n.images[id] {
+		n.images[id] = true
+		n.host.DefineImage(id, w.Image.Data())
+	}
+	n.scene.Image(w)
+}
 
 // BeginWidget implements NativeRenderer.
 func (n *Native) BeginWidget(w *microui.Widget) { n.scene.Open(w) }
@@ -476,6 +495,7 @@ func NativeStyle() microui.Style {
 	st.MinWidth = 160
 	st.MinHeight = 120
 	st.Radius = 12
+	st.IconSize = 24
 	c := &st.Colors
 	c[microui.ColorText] = microui.Hex(0xf2f4f8)
 	c[microui.ColorBorder] = microui.Color{}

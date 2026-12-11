@@ -31,6 +31,7 @@ const (
 	Textbox
 	Textarea
 	View // container with an appearance, gestures and animations
+	Image
 )
 
 func (k Kind) container() bool { return k <= Scroll || k == View }
@@ -61,6 +62,7 @@ type node struct {
 	shadow  int32
 	pose    pose
 	motion  motion
+	image   image
 }
 
 type edges struct{ l, t, r, b int32 }
@@ -69,6 +71,13 @@ type edges struct{ l, t, r, b int32 }
 type pose struct {
 	fade, scale, turn float32
 	offset            microui.Vec2
+}
+
+// image is what an image view shows.
+type image struct {
+	id  int32 // of one defined beforehand, or 0
+	url string
+	fit microui.Fit
 }
 
 // motion is how a view animates.
@@ -116,6 +125,7 @@ const (
 	propShadow              // size
 	propPose                // opacity scale degrees (floats), x y
 	propMotion              // enter|exit<<8|curve<<16|change<<24, milliseconds
+	propImage               // image id, fit, text (URL)
 )
 
 // Bits of propState.
@@ -156,6 +166,8 @@ var kindProps = [...]uint32{
 
 	Textbox:  fieldProps,
 	Textarea: fieldProps,
+
+	Image: propFrame | propRadius | propHint | propImage,
 
 	View: propFrame | propFill | propRadius | propState | propHint | propTraits | propShadow | propPose | propMotion,
 }
@@ -326,6 +338,15 @@ func (d *Differ) Control(w *microui.Widget, font int32) {
 		trait(f.SelectOnFocus, TraitSelectOnFocus)
 	}
 	d.add(n, w.Rect)
+}
+
+// Image adds an image. If it has no URL, its data has been defined.
+func (d *Differ) Image(w *microui.Widget) {
+	m := image{id: w.Image.ID(), fit: w.Fit}
+	if u := w.Image.URL(); u != "" {
+		m = image{url: u, fit: w.Fit}
+	}
+	d.add(node{kind: Image, id: w.ID, radius: int32(w.Radius), hint: w.Text, image: m}, w.Rect)
 }
 
 // Box adds a filled rectangle.
@@ -692,6 +713,9 @@ func (d *Differ) update(old, n *node) {
 	if old.pose != n.pose {
 		m |= propPose
 	}
+	if old.image != n.image {
+		m |= propImage
+	}
 	if old.motion != n.motion {
 		m |= propMotion
 	}
@@ -796,6 +820,11 @@ func (d *Differ) props(n *node, m uint32) {
 		}
 		d.word(w)
 		d.word(uint32(n.motion.ms))
+	}
+	if m&propImage != 0 {
+		d.word(uint32(n.image.id))
+		d.word(uint32(n.image.fit))
+		d.str(n.image.url)
 	}
 }
 

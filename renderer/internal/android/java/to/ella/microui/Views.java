@@ -5,8 +5,8 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Canvas;
+import android.graphics.Outline;
 import android.graphics.Paint;
-import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.drawable.Animatable;
 import android.graphics.drawable.Drawable;
@@ -25,6 +25,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
 import android.view.ViewPropertyAnimator;
 import android.view.WindowInsets;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -34,6 +35,7 @@ import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import java.nio.ByteBuffer;
@@ -45,7 +47,7 @@ final class Views {
     private static final int CONTENT = 1 << 9, SCROLL = 1 << 10;
     private static final int PAD = 1 << 11, HINT = 1 << 12, TRAITS = 1 << 13, ACCENT = 1 << 14;
 
-    private static final int SHADOW = 1 << 15, POSE = 1 << 16, MOTION = 1 << 17;
+    private static final int SHADOW = 1 << 15, POSE = 1 << 16, MOTION = 1 << 17, IMAGE = 1 << 18;
 
     private static final int NO_CORRECT = 1 << 16, PASSWORD = 1 << 17;
     private static final int READ_ONLY = 1 << 18, SELECT_ON_FOCUS = 1 << 19;
@@ -75,6 +77,9 @@ final class Views {
             case Host.KIND_FIELD:
             case Host.KIND_AREA:
                 n = new Field(c, kind == Host.KIND_AREA);
+                break;
+            case Host.KIND_IMAGE:
+                n = new Picture(c);
                 break;
             case Host.KIND_VIEW:
                 n = new Pane(c);
@@ -525,7 +530,7 @@ final class Views {
 
     /** A built-in icon. */
     static final class Icon extends Clipped {
-        private int icon;
+        private Host.IconPath icon;
 
         Icon(Context c) {
             super(c);
@@ -547,41 +552,11 @@ final class Views {
                 paint.setColor(ops.getInt());
             }
             if ((mask & ICON) != 0) {
-                icon = ops.getInt();
-                path.rewind();
-                paint.setStyle(Paint.Style.STROKE);
-                switch (icon) { // in a 24 by 24 box
-                    case 1: // close
-                        path.moveTo(7, 7);
-                        path.lineTo(17, 17);
-                        path.moveTo(17, 7);
-                        path.lineTo(7, 17);
-                        break;
-                    case 2: // check
-                        path.moveTo(6, 12.5f);
-                        path.lineTo(10.5f, 17);
-                        path.lineTo(18, 8);
-                        break;
-                    case 3: // collapsed
-                        path.moveTo(9, 6.5f);
-                        path.lineTo(16, 12);
-                        path.lineTo(9, 17.5f);
-                        path.close();
-                        paint.setStyle(Paint.Style.FILL_AND_STROKE);
-                        break;
-                    case 4: // expanded
-                        path.moveTo(6.5f, 9);
-                        path.lineTo(17.5f, 9);
-                        path.lineTo(12, 16);
-                        path.close();
-                        paint.setStyle(Paint.Style.FILL_AND_STROKE);
-                        break;
-                }
+                icon = Host.icons.get(ops.getInt());
+                paint.setStyle(icon != null && icon.solid ? Paint.Style.FILL : Paint.Style.STROKE);
             }
             invalidate();
         }
-
-        private final Path path = new Path();
 
         @Override
         protected void onDraw(Canvas c) {
@@ -589,7 +564,9 @@ final class Views {
             float s = Math.min(getWidth(), getHeight()) / 24f;
             c.translate((getWidth() - 24 * s) / 2, (getHeight() - 24 * s) / 2);
             c.scale(s, s);
-            c.drawPath(path, paint);
+            if (icon != null) {
+                c.drawPath(icon.path, paint);
+            }
         }
     }
 
@@ -1144,6 +1121,67 @@ final class Views {
                 g.setStroke(px(1), line);
             }
             return g;
+        }
+    }
+
+    /** An image. */
+    static final class Picture extends ImageView implements Node {
+        private String url = "";
+        private int radius;
+
+        Picture(Context c) {
+            super(c);
+            setClipToOutline(true);
+            setOutlineProvider(
+                    new ViewOutlineProvider() {
+                        @Override
+                        public void getOutline(View v, Outline o) {
+                            o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), radius);
+                        }
+                    });
+        }
+
+        @Override
+        public void setSlot(int s) {}
+
+        @Override
+        public void props(int mask, ByteBuffer ops) {
+            if ((mask & FRAME) != 0) {
+                ((Place) getLayoutParams()).read(ops);
+                place(this);
+            }
+            if ((mask & RADIUS) != 0) {
+                radius = px(ops.getInt());
+                invalidateOutline();
+            }
+            if ((mask & HINT) != 0) {
+                String label = Host.readText(ops);
+                setContentDescription(label);
+                setImportantForAccessibility(
+                        label.isEmpty() ? IMPORTANT_FOR_ACCESSIBILITY_NO : IMPORTANT_FOR_ACCESSIBILITY_YES);
+            }
+            if ((mask & IMAGE) != 0) {
+                int id = ops.getInt(), fit = ops.getInt();
+                String from = Host.readText(ops);
+                url = from;
+                setScaleType(
+                        fit == 0 ? ScaleType.CENTER_CROP : fit == 1 ? ScaleType.FIT_CENTER : ScaleType.FIT_XY);
+                setImageBitmap(from.isEmpty() ? Host.images.get(id) : null);
+                if (!from.isEmpty()) {
+                    Host.load(
+                            from, getLayoutParams().width,
+                            (b, late) -> {
+                                if (!url.equals(from)) {
+                                    return; // showing another by now
+                                }
+                                setImageBitmap(b);
+                                if (late) {
+                                    setAlpha(0);
+                                    animate().alpha(1).setDuration(200);
+                                }
+                            });
+                }
+            }
         }
     }
 

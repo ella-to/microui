@@ -19,6 +19,8 @@ type fakeHost struct {
 	measured  []string
 	fonts     []host.Font
 	stopped   bool
+	images    []int32
+	icons     []string
 	clipboard string
 	script    func()
 }
@@ -33,6 +35,10 @@ func (f *fakeHost) TextWidth(_ int32, s string) float64 {
 	return float64(8 * len([]rune(s)))
 }
 
+func (f *fakeHost) DefineImage(id int32, data []byte) { f.images = append(f.images, id) }
+func (f *fakeHost) DefineIcon(id int32, path string, solid bool) {
+	f.icons = append(f.icons, path)
+}
 func (f *fakeHost) SetClipboard(s string) { f.clipboard = s }
 
 func (f *fakeHost) Apply([]byte)  { f.applied++ }

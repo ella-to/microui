@@ -13,7 +13,7 @@ extern void muiGoEdit(int32_t slot, char *s, int n);
 extern void muiGoFrame(void);
 
 enum { EvViewport = 2, EvAction, EvScroll, EvMove, EvDown, EvUp, EvFocus = 10, EvGesture };
-enum { KindGroup = 1, KindClip, KindScroll, KindButton, KindBox, KindText, KindIcon, KindField, KindArea, KindView };
+enum { KindGroup = 1, KindClip, KindScroll, KindButton, KindBox, KindText, KindIcon, KindField, KindArea, KindView, KindImage };
 enum { OpCreate = 1, OpRemove, OpMove, OpProps, OpBackground, OpForget, OpExit };
 enum {
   PropFrame = 1 << 0,
@@ -34,6 +34,7 @@ enum {
   PropShadow = 1 << 15,
   PropPose = 1 << 16,
   PropMotion = 1 << 17,
+  PropImage = 1 << 18,
 };
 enum {
   StateLoading = 1 << 0,
@@ -117,6 +118,72 @@ static void pointer(int kind, NSSet<UITouch *> *touches) {
 }
 @end
 
+// Icons, by id, in a 24 by 24 box.
+static NSMutableDictionary<NSNumber *, UIBezierPath *> *icons;
+static NSMutableSet<NSNumber *> *solidIcons;
+
+void muiDefineIcon(int32_t id, const char *path, int n, bool solid) {
+  if (!icons) {
+    icons = [NSMutableDictionary new];
+    solidIcons = [NSMutableSet new];
+  }
+  // M x y, L x y, C x y x y x y and Z.
+  UIBezierPath *p = [UIBezierPath bezierPath];
+  NSScanner *in = [NSScanner scannerWithString:string(path, n)];
+  NSString *command;
+  while ([in scanCharactersFromSet:[NSCharacterSet characterSetWithCharactersInString:@"MLCZ"] intoString:&command]) {
+    unichar c = [command characterAtIndex:command.length - 1];
+    double v[6] = {0};
+    for (int i = 0; i < (c == 'C' ? 6 : c == 'Z' ? 0 : 2); i++) [in scanDouble:&v[i]];
+    if (c == 'M') [p moveToPoint:CGPointMake(v[0], v[1])];
+    if (c == 'L') [p addLineToPoint:CGPointMake(v[0], v[1])];
+    if (c == 'C')
+      [p addCurveToPoint:CGPointMake(v[4], v[5]) controlPoint1:CGPointMake(v[0], v[1]) controlPoint2:CGPointMake(v[2], v[3])];
+    if (c == 'Z') [p closePath];
+  }
+  icons[@(id)] = p;
+  if (solid) [solidIcons addObject:@(id)];
+}
+
+// Images made from data, by id, and ones loaded, by address.
+static NSMutableDictionary<NSNumber *, UIImage *> *images;
+static NSCache<NSString *, UIImage *> *loaded;
+
+void muiDefineImage(int32_t id, const void *data, int n) {
+  if (!images) images = [NSMutableDictionary new];
+  UIImage *m = [UIImage imageWithData:[NSData dataWithBytes:data length:n]];
+  if (m) images[@(id)] = m;
+}
+
+@interface MUIImage : UIImageView <MUIView>
+@property(nonatomic) NSString *url;
+@end
+
+@implementation MUIImage
+@synthesize slot;
+- (void)load:(NSString *)url {
+  self.url = url;
+  if (!loaded) loaded = [NSCache new];
+  self.image = [loaded objectForKey:url];
+  if (self.image) return;
+  NSURL *u = [NSURL URLWithString:url];
+  if (!u) return;
+  __weak MUIImage *me = self;
+  [[NSURLSession.sharedSession dataTaskWithURL:u completionHandler:^(NSData *data, NSURLResponse *r, NSError *e) {
+    UIImage *m = data ? [UIImage imageWithData:data] : nil;
+    m = [m imageByPreparingForDisplay] ?: m; // decode it here rather than when first drawn
+    if (!m) return;
+    [loaded setObject:m forKey:url cost:data.length];
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (![me.url isEqualToString:url]) return; // showing another by now
+      [UIView transitionWithView:me duration:0.2 options:UIViewAnimationOptionTransitionCrossDissolve animations:^{
+        me.image = m;
+      } completion:nil];
+    });
+  }] resume];
+}
+@end
+
 @interface MUIIcon : UIView <MUIView>
 @property(nonatomic) CGRect full;
 @property(nonatomic) UIEdgeInsets cut;
@@ -130,35 +197,8 @@ static void pointer(int kind, NSSet<UITouch *> *touches) {
 - (void)place {
   self.frame = UIEdgeInsetsInsetRect(self.full, self.cut);
   self.clipsToBounds = !UIEdgeInsetsEqualToEdgeInsets(self.cut, UIEdgeInsetsZero);
-  UIBezierPath *p = [UIBezierPath bezierPath];
-  BOOL solid = NO;
-  switch (self.icon) { // in a 24 by 24 box
-    case 1: // close
-      [p moveToPoint:CGPointMake(7, 7)];
-      [p addLineToPoint:CGPointMake(17, 17)];
-      [p moveToPoint:CGPointMake(17, 7)];
-      [p addLineToPoint:CGPointMake(7, 17)];
-      break;
-    case 2: // check
-      [p moveToPoint:CGPointMake(6, 12.5)];
-      [p addLineToPoint:CGPointMake(10.5, 17)];
-      [p addLineToPoint:CGPointMake(18, 8)];
-      break;
-    case 3: // collapsed
-      [p moveToPoint:CGPointMake(9, 6.5)];
-      [p addLineToPoint:CGPointMake(16, 12)];
-      [p addLineToPoint:CGPointMake(9, 17.5)];
-      [p closePath];
-      solid = YES;
-      break;
-    case 4: // expanded
-      [p moveToPoint:CGPointMake(6.5, 9)];
-      [p addLineToPoint:CGPointMake(17.5, 9)];
-      [p addLineToPoint:CGPointMake(12, 16)];
-      [p closePath];
-      solid = YES;
-      break;
-  }
+  BOOL solid = [solidIcons containsObject:@(self.icon)];
+  UIBezierPath *p = [icons[@(self.icon)] copy];
   CGSize size = self.full.size;
   CGFloat scale = MIN(size.width, size.height) / 24;
   CGAffineTransform t = CGAffineTransformMakeTranslation(
@@ -890,6 +930,11 @@ static UIView<MUIView> *create(int slot, int kind) {
     case KindButton:
       v = [MUIButton new];
       break;
+    case KindImage:
+      v = [MUIImage new];
+      v.clipsToBounds = YES;
+      v.layer.cornerCurve = kCACornerCurveContinuous;
+      break;
     case KindView:
       v = [MUIPane new];
       break;
@@ -936,6 +981,7 @@ static void props(UIView<MUIView> *v, uint32_t m, Reader *r) {
   MUIScroll *scroll = [v isKindOfClass:MUIScroll.class] ? (MUIScroll *)v : nil;
   UIView<MUIEditable> *field = [v conformsToProtocol:@protocol(MUIEditable)] ? (UIView<MUIEditable> *)v : nil;
   MUIFieldStyle *look = field.look;
+  MUIImage *image = [v isKindOfClass:MUIImage.class] ? (MUIImage *)v : nil;
   MUIPane *pane = [v isKindOfClass:MUIPane.class] ? (MUIPane *)v : nil;
 
   if (m & PropFrame) {
@@ -988,7 +1034,11 @@ static void props(UIView<MUIView> *v, uint32_t m, Reader *r) {
     pane.layer.borderColor = line.CGColor;
     pane.layer.borderWidth = CGColorGetAlpha(line.CGColor) > 0 ? 1 : 0;
   }
-  if (m & PropRadius) button.radius = look.radius = pane.radius = u32(r);
+  if (m & PropRadius) {
+    int radius = i32(r);
+    button.radius = look.radius = pane.radius = radius;
+    if (image) image.layer.cornerRadius = radius;
+  }
   if (m & PropState) {
     uint32_t b = u32(r);
     button.bits = look.bits = pane.bits = b;
@@ -1011,6 +1061,10 @@ static void props(UIView<MUIView> *v, uint32_t m, Reader *r) {
   if (m & PropHint) {
     int n = i32(r);
     look.hint = pane.label = string((const char *)r->p, n);
+    if (image) {
+      image.accessibilityLabel = string((const char *)r->p, n);
+      image.isAccessibilityElement = n > 0;
+    }
     r->p += (n + 3) & ~3;
   }
   if (m & PropTraits) {
@@ -1037,6 +1091,20 @@ static void props(UIView<MUIView> *v, uint32_t m, Reader *r) {
     pane.curve = (w >> 16) & 255;
     pane.change = w >> 24;
     pane.ms = u32(r);
+  }
+  if (m & PropImage) {
+    int id = i32(r), fit = i32(r), n = i32(r);
+    NSString *url = string((const char *)r->p, n);
+    r->p += (n + 3) & ~3;
+    image.contentMode = fit == 0   ? UIViewContentModeScaleAspectFill
+                        : fit == 1 ? UIViewContentModeScaleAspectFit
+                                   : UIViewContentModeScaleToFill;
+    if (n > 0) {
+      [image load:url];
+    } else {
+      image.url = nil;
+      image.image = images[@(id)];
+    }
   }
 
   if (text && m & (PropFrame | PropClip)) [text place];

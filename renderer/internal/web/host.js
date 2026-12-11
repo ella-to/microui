@@ -7,7 +7,7 @@ globalThis.microuiHost = function () {
   const VIEWPORT = 2, ACTION = 3, SCROLL = 4, MOVE = 5, DOWN = 6, UP = 7, SCROLLBAR = 8,
     EDIT = 9, FOCUS = 10, GESTURE = 11;
   const GROUP = 1, CLIP = 2, SCROLLER = 3, BUTTON = 4, BOX = 5, TEXT = 6, ICON = 7,
-    FIELD = 8, AREA = 9, VIEW = 10;
+    FIELD = 8, AREA = 9, VIEW = 10, IMAGE = 11;
   const LOADING = 1, DISABLED = 2, PLATFORM = 4, CENTER = 8, RIGHT = 16, FOCUSED = 32,
     INERT = 64, PRESSABLE = 128, LONG_PRESS = 256, CLIPPED = 512, SELECTED = 1024, SWIPE_SHIFT = 16;
   const NO_CORRECT = 1 << 16, PASSWORD = 1 << 17, READ_ONLY = 1 << 18, SELECT_ON_FOCUS = 1 << 19;
@@ -43,6 +43,7 @@ globalThis.microuiHost = function () {
 .mui-b.busy::before { content: ""; flex: none; width: 1.1em; height: 1.1em; border-radius: 50%;
   border: 2px solid currentColor; border-right-color: transparent;
   animation: mui-spin .8s linear infinite; }
+.mui-m { user-select: none; -webkit-user-drag: none; pointer-events: none; }
 .mui-p { cursor: pointer; }
 .mui-p:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
 .mui-p:active:not(:has(.mui-b:active, .mui-p:active)) { opacity: .7; }
@@ -109,13 +110,10 @@ globalThis.microuiHost = function () {
   // ---- views --------------------------------------------------------------
 
   const SVG = "http://www.w3.org/2000/svg";
-  // Icons are drawn in a 24 by 24 box.
-  const icons = {
-    1: { d: "M7 7L17 17M17 7L7 17" },               // close
-    2: { d: "M6 12.5L10.5 17L18 8" },               // check
-    3: { d: "M9 6.5L16 12L9 17.5Z", solid: true },  // collapsed
-    4: { d: "M6.5 9L17.5 9L12 16Z", solid: true },  // expanded
-  };
+  // Icons, drawn in a 24 by 24 box, and the addresses of images, both by id.
+  const icons = [], images = [];
+  const defineIcon = (id, d, solid) => { icons[id] = { d, solid }; };
+  const defineImage = (id, bytes) => { images[id] = URL.createObjectURL(new Blob([bytes])); };
 
   function create(slot, kind) {
     const v = { el: null, kind, slot, body: null };
@@ -137,6 +135,12 @@ globalThis.microuiHost = function () {
         name += " mui-b";
         break;
       }
+      case IMAGE:
+        v.el = document.createElement("img");
+        v.el.decoding = "async";
+        v.el.draggable = false;
+        name += " mui-m";
+        break;
       case FIELD:
       case AREA: {
         const f = v.el = document.createElement(kind === FIELD ? "input" : "textarea");
@@ -588,7 +592,8 @@ globalThis.microuiHost = function () {
       if (m & 2048) v.pad = i32();
       if (m & 4096) {
         const s = str();
-        if (v.kind !== VIEW) v.el.placeholder = s;
+        if (v.kind === IMAGE) v.el.alt = s;
+        else if (v.kind !== VIEW) v.el.placeholder = s;
         else if (s) v.el.setAttribute("aria-label", s);
         else v.el.removeAttribute("aria-label");
       }
@@ -604,6 +609,11 @@ globalThis.microuiHost = function () {
         if (calm.matches) v.motion.ms = Math.min(v.motion.ms, 150);
         // Not while this batch is still setting it up.
         if (entering.includes(v)) requestAnimationFrame(() => setMotion(v)); else setMotion(v);
+      }
+      if (m & 262144) {
+        const id = u32(), fit = u32(), url = str();
+        v.el.style.objectFit = ["cover", "contain", "fill"][fit];
+        v.el.src = url || images[id];
       }
       if (m & 128 && v.kind === GROUP) v.el.inert = !!(state & INERT);
       if (m & (128 | 8192) && v.kind === VIEW) setView(v, state);
@@ -666,5 +676,5 @@ globalThis.microuiHost = function () {
 
   function stop() { off.abort(); emit = () => {}; }
 
-  return { defineFont, textWidth, setClipboard, apply, listen, stop };
+  return { defineFont, textWidth, defineIcon, defineImage, setClipboard, apply, listen, stop };
 };

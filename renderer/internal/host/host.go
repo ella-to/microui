@@ -15,6 +15,11 @@ type Host interface {
 	DefineFont(id int32, f Font) (lineHeight float64)
 	// TextWidth measures s in a defined font.
 	TextWidth(font int32, s string) float64
+	// DefineImage makes the image in a PNG, JPEG or GIF file available as id.
+	// data is only valid during the call.
+	DefineImage(id int32, data []byte)
+	// DefineIcon makes an icon available as id: see microui.Icon.Path.
+	DefineIcon(id int32, path string, solid bool)
 	// Apply executes a scene.Differ batch. ops is only valid during the call.
 	Apply(ops []byte)
 	// SetClipboard puts text on the system clipboard.

@@ -310,9 +310,11 @@ func iconGlyph(id microui.Icon) rune {
 		return '▶'
 	case microui.IconExpanded:
 		return '▼'
-	default:
-		return '?'
 	}
+	if g := id.Glyph(); g != 0 {
+		return g
+	}
+	return '?'
 }
 
 // ---- character width --------------------------------------------------------

@@ -184,6 +184,10 @@ func (m *model) apply(b []byte) {
 				w := u32()
 				v.motion = motion{microui.Effect(w), microui.Effect(w >> 8), microui.Curve(w >> 16), w>>24 != 0, int32(u32())}
 			}
+			if mask&propImage != 0 {
+				v.image = image{int32(i()), "", microui.Fit(u32())}
+				v.image.url = str()
+			}
 		case opBackground:
 			m.bg = u32()
 		default:
@@ -269,7 +273,7 @@ func TestRandomFrames(t *testing.T) {
 				if rng.IntN(5) == 0 {
 					d.SetClip(microui.Rect{X: rng.IntN(60), Y: rng.IntN(60), W: rng.IntN(60), H: rng.IntN(60)})
 				}
-				switch k := rng.IntN(8); {
+				switch k := rng.IntN(9); {
 				case k < 3 && depth < 4:
 					w.Kind = microui.WidgetKind(k) // group, clip, scroll
 					if rng.IntN(2) == 0 {
@@ -289,6 +293,11 @@ func TestRandomFrames(t *testing.T) {
 					w.Loading = rng.IntN(2) == 0
 					w.Kind = microui.WidgetButton
 					d.Control(&w, int32(rng.IntN(2)))
+				case k == 8:
+					w.Image = microui.ImageURL([]string{"a", "bcd"}[rng.IntN(2)])
+					w.Fit = microui.Fit(rng.IntN(2))
+					w.Radius = rng.IntN(2)
+					d.Image(&w)
 				case k == 7:
 					w.Kind = microui.WidgetTextbox + microui.WidgetKind(rng.IntN(2))
 					w.Focused = rng.IntN(2) == 0

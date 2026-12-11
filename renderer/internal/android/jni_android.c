@@ -9,7 +9,7 @@
 
 static JavaVM *vm;
 static jclass host;
-static jmethodID mApply, mDefineFont, mTextWidth, mRequestFrame, mStop, mSetClipboard;
+static jmethodID mApply, mDefineFont, mTextWidth, mRequestFrame, mStop, mSetClipboard, mDefineImage, mDefineIcon;
 
 jint JNI_OnLoad(JavaVM *v, void *reserved) {
   vm = v;
@@ -25,6 +25,8 @@ JNIEXPORT void JNICALL Java_to_ella_microui_Host_nativeStart(JNIEnv *env, jclass
     mDefineFont = (*env)->GetStaticMethodID(env, cls, "defineFont", "(IFIZLjava/lang/String;)F");
     mTextWidth = (*env)->GetStaticMethodID(env, cls, "textWidth", "(ILjava/lang/String;)F");
     mRequestFrame = (*env)->GetStaticMethodID(env, cls, "requestFrame", "()V");
+    mDefineImage = (*env)->GetStaticMethodID(env, cls, "defineImage", "(ILjava/nio/ByteBuffer;)V");
+    mDefineIcon = (*env)->GetStaticMethodID(env, cls, "defineIcon", "(ILjava/lang/String;Z)V");
     mSetClipboard = (*env)->GetStaticMethodID(env, cls, "setClipboard", "(Ljava/lang/String;)V");
     mStop = (*env)->GetStaticMethodID(env, cls, "stop", "()V");
   }
@@ -107,6 +109,22 @@ double muiTextWidth(int32_t font, const uint16_t *s, int n) {
   check(env);
   (*env)->DeleteLocalRef(env, str);
   return w;
+}
+
+void muiDefineImage(int32_t id, const void *data, int n) {
+  JNIEnv *env = ui();
+  jobject buf = (*env)->NewDirectByteBuffer(env, (void *)data, n);
+  (*env)->CallStaticVoidMethod(env, host, mDefineImage, id, buf);
+  check(env);
+  (*env)->DeleteLocalRef(env, buf);
+}
+
+void muiDefineIcon(int32_t id, const uint16_t *path, int n, bool solid) {
+  JNIEnv *env = ui();
+  jstring str = (*env)->NewString(env, path, n);
+  (*env)->CallStaticVoidMethod(env, host, mDefineIcon, id, str, solid);
+  check(env);
+  (*env)->DeleteLocalRef(env, str);
 }
 
 void muiSetClipboard(const uint16_t *s, int n) {

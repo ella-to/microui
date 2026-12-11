@@ -63,6 +63,16 @@ func (w *webHost) Apply(ops []byte) {
 	w.js.Call("apply", w.buf, len(ops))
 }
 
+func (w *webHost) DefineImage(id int32, data []byte) {
+	b := js.Global().Get("Uint8Array").New(len(data))
+	js.CopyBytesToJS(b, data)
+	w.js.Call("defineImage", id, b)
+}
+
+func (w *webHost) DefineIcon(id int32, path string, solid bool) {
+	w.js.Call("defineIcon", id, path, solid)
+}
+
 func (w *webHost) SetClipboard(text string) { w.js.Call("setClipboard", text) }
 
 func (w *webHost) RequestFrame() {

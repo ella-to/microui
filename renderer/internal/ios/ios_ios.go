@@ -48,6 +48,15 @@ func (iosHost) Apply(ops []byte) {
 	C.muiApply((*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(ops))), C.int(len(ops)))
 }
 
+func (iosHost) DefineImage(id int32, data []byte) {
+	C.muiDefineImage(C.int32_t(id), unsafe.Pointer(unsafe.SliceData(data)), C.int(len(data)))
+}
+
+func (iosHost) DefineIcon(id int32, path string, solid bool) {
+	p, n := chars(path)
+	C.muiDefineIcon(C.int32_t(id), p, n, C.bool(solid))
+}
+
 func (iosHost) SetClipboard(text string) {
 	p, n := chars(text)
 	C.muiSetClipboard(p, n)
