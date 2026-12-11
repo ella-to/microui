@@ -85,6 +85,9 @@ final class Host {
 
     static native void nativeFrame();
 
+    /** Goes back, returning whether there was anything to go back from. */
+    static native boolean nativeBack();
+
     // ---- life cycle -------------------------------------------------------------------------
 
     static void attach(Activity a) {

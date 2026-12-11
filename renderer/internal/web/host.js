@@ -5,7 +5,7 @@ globalThis.microuiHost = function () {
   "use strict";
 
   const VIEWPORT = 2, ACTION = 3, SCROLL = 4, MOVE = 5, DOWN = 6, UP = 7, SCROLLBAR = 8,
-    EDIT = 9, FOCUS = 10, GESTURE = 11;
+    EDIT = 9, FOCUS = 10, GESTURE = 11, BACK = 12, URL_IS = 13;
   const GROUP = 1, CLIP = 2, SCROLLER = 3, BUTTON = 4, BOX = 5, TEXT = 6, ICON = 7,
     FIELD = 8, AREA = 9, VIEW = 10, IMAGE = 11;
   const LOADING = 1, DISABLED = 2, PLATFORM = 4, CENTER = 8, RIGHT = 16, FOCUSED = 32,
@@ -260,6 +260,15 @@ globalThis.microuiHost = function () {
     const from = f.selectionStart, to = f.selectionEnd, dir = f.selectionDirection;
     f.value = str;
     if (document.activeElement === f) f.setSelectionRange(from, to, dir);
+  }
+
+  // The app's address is kept after the #, so that any web server will do.
+  const address = () => decodeURI(location.hash.slice(1)) || "/";
+
+  function setURL(path, delta) {
+    if (delta > 0) history.pushState(null, "", "#" + encodeURI(path));
+    else if (delta < 0) history.go(delta);
+    else history.replaceState(null, "", "#" + encodeURI(path));
   }
 
   function setClipboard(text) {
@@ -667,6 +676,9 @@ globalThis.microuiHost = function () {
       send(kind, 0, ev.clientX - o.left, ev.clientY - o.top, ev.pointerType === "touch" ? 1 : 0);
     };
     on(root, "pointerdown", pointer(DOWN));
+    on(window, "keydown", (ev) => { if (ev.key === "Escape") send(BACK, 0); });
+    on(window, "popstate", () => send(URL_IS, 0, 0, 0, 0, 0, 0, 0, address()));
+    if (address() !== "/") send(URL_IS, 0, 0, 0, 0, 0, 0, 0, address());
     on(window, "pointermove", pointer(MOVE));
     on(window, "pointerup pointercancel", pointer(UP));
     new ResizeObserver(viewport).observe(root);
@@ -676,5 +688,5 @@ globalThis.microuiHost = function () {
 
   function stop() { off.abort(); emit = () => {}; }
 
-  return { defineFont, textWidth, defineIcon, defineImage, setClipboard, apply, listen, stop };
+  return { setURL, defineFont, textWidth, defineIcon, defineImage, setClipboard, apply, listen, stop };
 };

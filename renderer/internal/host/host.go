@@ -24,6 +24,9 @@ type Host interface {
 	Apply(ops []byte)
 	// SetClipboard puts text on the system clipboard.
 	SetClipboard(text string)
+	// SetURL shows path as the browser's address, delta screens further on in
+	// its history. Hosts that are not browsers do nothing.
+	SetURL(path string, delta int)
 	// RequestFrame asks for a Handler.Frame call at the next display refresh.
 	// Repeated requests before it coalesce. Safe from any goroutine.
 	RequestFrame()
@@ -38,6 +41,9 @@ type Host interface {
 type Handler interface {
 	Event(Event)
 	Frame()
+	// Back is called when the user asks to go back, and reports whether there
+	// was anything to go back from.
+	Back() bool
 }
 
 // Font describes a typeface in layout units.
@@ -76,6 +82,9 @@ const (
 	// Gesture: the view in Slot was held (bit 0 of A) or swiped (the bits of
 	// microui.Swipe, from bit 1).
 	Gesture
+	_ // for the web host's use
+	// URL: the address is now Text.
+	URL
 )
 
 // Event is something that happened on the platform, in layout units.

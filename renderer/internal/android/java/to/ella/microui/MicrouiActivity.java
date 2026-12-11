@@ -19,6 +19,14 @@ public class MicrouiActivity extends Activity {
     }
 
     @Override
+    @SuppressWarnings("deprecation") // what replaces it needs Android 13
+    public void onBackPressed() {
+        if (!Host.nativeBack()) {
+            super.onBackPressed();
+        }
+    }
+
+    @Override
     protected void onDestroy() {
         Host.detach(this);
         super.onDestroy();

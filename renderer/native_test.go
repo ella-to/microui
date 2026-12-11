@@ -39,7 +39,8 @@ func (f *fakeHost) DefineImage(id int32, data []byte) { f.images = append(f.imag
 func (f *fakeHost) DefineIcon(id int32, path string, solid bool) {
 	f.icons = append(f.icons, path)
 }
-func (f *fakeHost) SetClipboard(s string) { f.clipboard = s }
+func (f *fakeHost) SetURL(path string, delta int) {}
+func (f *fakeHost) SetClipboard(s string)         { f.clipboard = s }
 
 func (f *fakeHost) Apply([]byte)  { f.applied++ }
 func (f *fakeHost) RequestFrame() { f.requests++ }

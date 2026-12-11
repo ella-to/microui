@@ -57,6 +57,8 @@ func (iosHost) DefineIcon(id int32, path string, solid bool) {
 	C.muiDefineIcon(C.int32_t(id), p, n, C.bool(solid))
 }
 
+func (iosHost) SetURL(string, int) {}
+
 func (iosHost) SetClipboard(text string) {
 	p, n := chars(text)
 	C.muiSetClipboard(p, n)

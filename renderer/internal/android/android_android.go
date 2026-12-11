@@ -2,6 +2,7 @@ package android
 
 /*
 #cgo LDFLAGS: -llog
+#include <stdbool.h>
 #include <stdlib.h>
 #include "jni_android.h"
 */
@@ -86,6 +87,8 @@ func (androidHost) DefineIcon(id int32, path string, solid bool) {
 	C.muiDefineIcon(C.int32_t(id), p, n, C.bool(solid))
 }
 
+func (androidHost) SetURL(string, int) {}
+
 func (androidHost) SetClipboard(text string) {
 	p, n := chars(text)
 	C.muiSetClipboard(p, n)
@@ -166,6 +169,12 @@ func muiGoEvent(kind, slot C.int32_t, a, b, c, d, e, f C.float) {
 	if h != nil {
 		h.Event(ev)
 	}
+}
+
+//export muiGoBack
+func muiGoBack() C.bool {
+	h := current()
+	return C.bool(h != nil && h.Back())
 }
 
 //export muiGoEdit

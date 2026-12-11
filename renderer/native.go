@@ -60,6 +60,7 @@ type Native struct {
 	inFrame bool
 	changed bool // the current tick changed the screen
 	quit    bool
+	alarm   *time.Timer // requests a frame later
 
 	icons    map[microui.Icon]bool // those the host has been told of
 	images   map[int32]bool
@@ -101,6 +102,9 @@ func (n *Native) Invalidate() { n.host.RequestFrame() }
 
 // SetClipboard implements Clipboarder.
 func (n *Native) SetClipboard(text string) { n.host.SetClipboard(text) }
+
+// SetURL implements URLer.
+func (n *Native) SetURL(path string, delta int) { n.host.SetURL(path, delta) }
 
 // ---- Renderer ---------------------------------------------------------------
 
@@ -295,6 +299,9 @@ loop:
 			}
 			ctx.InputGesture(e.id, res|microui.ResSwipe(microui.Swipe(e.x>>1)))
 			break loop
+		case host.URL:
+			ctx.InputURL(e.text)
+			break loop
 		case host.Edit:
 			// The scene learns of it along with the UI, not when it happened:
 			// a frame in between would take the old value for a correction.
@@ -321,6 +328,18 @@ type nativeHandler struct{ n *Native }
 
 func (h nativeHandler) Event(e host.Event) { h.n.event(e) }
 func (h nativeHandler) Frame()             { h.n.tick() }
+func (h nativeHandler) Back() bool         { return h.n.back() }
+
+// back handles a request to go back.
+func (n *Native) back() bool {
+	if n.ctx == nil || !n.ctx.CanGoBack() {
+		return false
+	}
+	n.ctx.InputBack()
+	n.queue = append(n.queue, nativeEvent{}, nativeEvent{}) // a frame to act, one to show it
+	n.tick()
+	return true
+}
 
 // event handles something that happened on the platform.
 func (n *Native) event(e host.Event) {
@@ -353,6 +372,9 @@ func (n *Native) event(e host.Event) {
 		}
 		n.tick() // respond within this display refresh, not the next
 		return
+	case host.URL:
+		ev.text = e.Text
+		n.queue = append(n.queue, ev, step)
 	case host.Gesture:
 		id, ok := n.scene.Lookup(e.Slot)
 		if !ok {
@@ -473,6 +495,13 @@ func (n *Native) tick() {
 	if input || n.changed || len(n.queue) > 0 || n.ctx.FrameRequested() {
 		n.host.RequestFrame()
 	}
+	if d := n.ctx.FrameAfter(); d > 0 {
+		if n.alarm == nil {
+			n.alarm = time.AfterFunc(d, n.host.RequestFrame)
+		} else {
+			n.alarm.Reset(d)
+		}
+	}
 }
 
 // ---- style --------------------------------------------------------------------
@@ -496,6 +525,7 @@ func NativeStyle() microui.Style {
 	st.MinHeight = 120
 	st.Radius = 12
 	st.IconSize = 24
+	st.TitleFont = Font{Size: 17, Weight: 600}
 	c := &st.Colors
 	c[microui.ColorText] = microui.Hex(0xf2f4f8)
 	c[microui.ColorBorder] = microui.Color{}

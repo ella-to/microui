@@ -9,6 +9,9 @@ import (
 	"ella.to/microui/renderer/internal/host"
 )
 
+// back is host.js's BACK.
+const back = 12
+
 //go:embed host.js
 var hostJS string
 
@@ -73,6 +76,8 @@ func (w *webHost) DefineIcon(id int32, path string, solid bool) {
 	w.js.Call("defineIcon", id, path, solid)
 }
 
+func (w *webHost) SetURL(path string, delta int) { w.js.Call("setURL", path, delta) }
+
 func (w *webHost) SetClipboard(text string) { w.js.Call("setClipboard", text) }
 
 func (w *webHost) RequestFrame() {
@@ -97,6 +102,10 @@ func (w *webHost) Run(h host.Handler) error {
 		return nil
 	})
 	w.onEvent = js.FuncOf(func(_ js.Value, a []js.Value) any {
+		if a[0].Int() == back {
+			h.Back()
+			return nil
+		}
 		f := func(i int) float32 { return float32(a[i].Float()) }
 		h.Event(host.Event{
 			Kind: host.Kind(a[0].Int()), Slot: int32(a[1].Int()),

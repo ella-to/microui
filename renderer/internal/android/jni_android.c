@@ -45,6 +45,8 @@ JNIEXPORT void JNICALL Java_to_ella_microui_Host_nativeEdit(JNIEnv *env, jclass 
   (*env)->ReleaseStringChars(env, text, s);
 }
 
+JNIEXPORT jboolean JNICALL Java_to_ella_microui_Host_nativeBack(JNIEnv *env, jclass cls) { return muiGoBack(); }
+
 JNIEXPORT void JNICALL Java_to_ella_microui_Host_nativeFrame(JNIEnv *env, jclass cls) { muiGoFrame(); }
 
 // ---- Go to Java -----------------------------------------------------------------

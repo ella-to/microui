@@ -134,6 +134,12 @@ type Clipboarder interface {
 	SetClipboard(text string)
 }
 
+// URLer is an optional Renderer extension for backends in a browser (see
+// microui.Context.SetURL).
+type URLer interface {
+	SetURL(path string, delta int)
+}
+
 // Waker is an optional Driver extension. Run selects on the returned channel
 // alongside its frame ticker, so a driver that signals it whenever input
 // arrives gets an immediate redraw instead of waiting for the next tick.
@@ -166,6 +172,9 @@ type Errer interface {
 func Connect(ctx *microui.Context, r Renderer) {
 	ctx.TextWidth = r.TextWidth
 	ctx.TextHeight = r.TextHeight
+	if u, ok := r.(URLer); ok {
+		ctx.SetURL = u.SetURL
+	}
 	if cb, ok := r.(Clipboarder); ok {
 		ctx.SetClipboard = cb.SetClipboard
 	}
@@ -292,6 +301,7 @@ func Run(d Driver, ui func(ctx *microui.Context), opts ...RunOption) error {
 			safe = s.SafeArea()
 		}
 		mu.InputViewport(w, h, safe)
+		mu.Background = d.Background()
 		mu.Begin()
 		ui(mu)
 		mu.End()
