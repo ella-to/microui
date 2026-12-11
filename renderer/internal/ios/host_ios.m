@@ -91,7 +91,8 @@ static NSString *string(const char *s, int n) {
 @property(nonatomic) int32_t slot;
 @end
 
-// Containers and filled boxes. Touches nothing else wanted go to Go as a pointer.
+// Containers and filled boxes. Touches nothing else wanted go to what they are
+// in that can be pressed or, if nothing can, to Go as a pointer.
 @interface MUIBox : UIView <MUIView>
 @end
 
@@ -100,12 +101,36 @@ static void pointer(int kind, NSSet<UITouch *> *touches) {
   muiGoEvent(kind, 0, p.x, p.y, 1, 0, 0, 0);
 }
 
+// isPressable reports whether v is a view that can be pressed.
+static BOOL isPressable(UIView *v);
+
 @implementation MUIBox
 @synthesize slot;
-- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { pointer(EvDown, touches); }
-- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { pointer(EvMove, touches); }
-- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { pointer(EvUp, touches); }
-- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { pointer(EvUp, touches); }
+
+// inPressable reports whether the view is in one that can be pressed.
+- (BOOL)inPressable {
+  for (UIView *v = self.superview; v; v = v.superview)
+    if (isPressable(v)) return YES;
+  return NO;
+}
+
+// UIResponder's own methods pass touches on to the view this one is in.
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+  if ([self inPressable]) [super touchesBegan:touches withEvent:event];
+  else pointer(EvDown, touches);
+}
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+  if ([self inPressable]) [super touchesMoved:touches withEvent:event];
+  else pointer(EvMove, touches);
+}
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+  if ([self inPressable]) [super touchesEnded:touches withEvent:event];
+  else pointer(EvUp, touches);
+}
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+  if ([self inPressable]) [super touchesCancelled:touches withEvent:event];
+  else pointer(EvUp, touches);
+}
 @end
 
 @interface MUIText : UILabel <MUIView>
@@ -415,6 +440,10 @@ static void animate(int ms, int curve, void (^changes)(void)) {
 
 // The view being dragged about, if any, and where on the surface the finger is.
 static MUIPane *lifted;
+
+static BOOL isPressable(UIView *v) {
+  return [v isKindOfClass:MUIPane.class] && ((MUIPane *)v).bits & StatePressable;
+}
 static CGPoint finger;
 
 static void buzz(UIImpactFeedbackStyle how) {
@@ -1592,9 +1621,7 @@ void muiRequestFrame(void) {
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)touch {
   for (UIView *v = touch.view; v; v = v.superview)
-    if ([v isKindOfClass:UIControl.class] || [v isKindOfClass:MUIArea.class] ||
-        ([v isKindOfClass:MUIPane.class] && ((MUIPane *)v).bits & StatePressable))
-      return NO;
+    if ([v isKindOfClass:UIControl.class] || [v isKindOfClass:MUIArea.class] || isPressable(v)) return NO;
   return YES;
 }
 

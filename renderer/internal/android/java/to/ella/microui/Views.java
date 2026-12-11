@@ -28,6 +28,7 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
+import android.view.ViewParent;
 import android.view.ViewPropertyAnimator;
 import android.view.WindowInsets;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -227,12 +228,33 @@ final class Views {
 
         private static final int[] here = new int[2], origin = new int[2];
 
-        /** Touches nothing else wanted go to Go as a pointer. */
+        /** Whether this makes something of being dragged. */
+        boolean handles() {
+            return false;
+        }
+
+        /** Whether this is in something that can be pressed. */
+        private boolean inPressable() {
+            for (ViewParent p = getParent(); p instanceof View; p = p.getParent()) {
+                if (((View) p).isClickable() || ((View) p).isLongClickable()) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /**
+         * Touches nothing else wanted go to what this is in that can be pressed or, if nothing can,
+         * to Go as a pointer.
+         */
         @Override
         @SuppressLint("ClickableViewAccessibility")
         public boolean onTouchEvent(MotionEvent e) {
             if (isClickable() || isLongClickable()) {
                 return super.onTouchEvent(e); // a press
+            }
+            if (!handles() && inPressable()) {
+                return false;
             }
             int kind;
             switch (e.getActionMasked()) {
@@ -1691,7 +1713,8 @@ final class Views {
             return (state & Host.DRAGGABLE) != 0;
         }
 
-        private boolean handles() {
+        @Override
+        boolean handles() {
             return swipe() != 0 || draggable() || x != 0 && reveals();
         }
 
