@@ -232,7 +232,6 @@ globalThis.microuiHost = function () {
         v.el = document.createElement("div");
         if (kind === CLIP) name += " mui-c";
         if (kind === TEXT) name += " mui-t";
-        if (kind === VIEW) touchable(v);
     }
     v.el.setAttribute("class", name);
     v.body ||= v.el;
@@ -395,6 +394,18 @@ globalThis.microuiHost = function () {
     el.inert = !!(st & INERT);
     el.style.overflow = st & CLIPPED ? "hidden" : "";
     el.style.touchAction = v.swipe & 12 ? (v.swipe & 3 ? "none" : "pan-x") : v.swipe & 3 ? "pan-y" : "";
+    // Listen only to what can be pressed, held, swiped or dragged. The rest is
+    // most of what is on screen: pieces of controls, cards, rows.
+    if (!v.touchable && (st & (PRESSABLE | LONG_PRESS | DRAGGABLE) || v.swipe)) {
+      v.touchable = true;
+      touchable(v);
+    }
+    // The browser waits for a listener that may keep it from scrolling before
+    // it scrolls, so only what can be dragged has one.
+    if (st & DRAGGABLE && !v.dragged) {
+      v.dragged = true;
+      el.addEventListener("touchmove", v.holdStill, { passive: false });
+    }
     el.classList.toggle("mui-p", press);
     if (press) el.tabIndex = 0; else el.removeAttribute("tabindex");
     const role = roles[v.role || 0] || (press ? "button" : "");
@@ -493,7 +504,7 @@ globalThis.microuiHost = function () {
       setTimeout(() => { if (!mine_) for (const e of above()) e.style.zIndex = ""; }, 230);
     };
     // Keeps the page from scrolling under a finger that drags something.
-    el.addEventListener("touchmove", (ev) => { if (mine_ || start?.grip) ev.preventDefault(); }, { passive: false });
+    v.holdStill = (ev) => { if (mine_ || start?.grip) ev.preventDefault(); };
 
     // ---- touching it
 

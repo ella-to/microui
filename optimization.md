@@ -26,6 +26,7 @@ that someone who has not seen the investigation can pick it up.
 | W7, part 3 | **NO** for the server | Compressing on localhost saves no time. The guide now says to compress on a real server (3.44 MB → 0.97 MB) | |
 | W4 | Done | A call by name: 2.14 µs (in Node) | 1.89 µs (−11%) for `textWidth` and `apply` |
 | W5 | **NO** | Not reading an event's text: 902 µs per 100 events | 866 µs (−4%): too small, and the runs overlap |
+| W1 | Done | Creating 400 views with text, none pressable: 4.0–4.4 ms in Chrome | 3.7–3.8 ms (about −10%, lower in every round). The non-passive `touchmove` is now only on draggable views, so touches elsewhere no longer delay scrolling (not measurable here) |
 
 ## Read this first
 
