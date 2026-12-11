@@ -35,7 +35,7 @@ type app struct {
 	messages []message
 	draft    string
 	typing   bool
-	sent     bool // a message, just now
+	sent     bool           // a message, just now
 	nav      microui.Router // of just the one screen
 
 	replies    chan string // from the one at the other end
