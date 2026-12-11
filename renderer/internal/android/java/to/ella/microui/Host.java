@@ -440,6 +440,7 @@ final class Host {
             v.arrive();
         }
         arrived.clear();
+        surface.stack();
         applyFocus();
     }
 

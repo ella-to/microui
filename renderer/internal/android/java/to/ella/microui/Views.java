@@ -262,6 +262,19 @@ final class Views {
             }
         }
 
+        /**
+         * Draws what is on the surface in order. Android draws whatever casts a larger shadow on
+         * top, so everything is raised at least as far as what is beneath it.
+         */
+        void stack() {
+            float top = 0;
+            for (int i = 0; i < getChildCount(); i++) {
+                View v = getChildAt(i);
+                top = Math.max(top, v.getElevation());
+                v.setTranslationZ(top - v.getElevation());
+            }
+        }
+
         @Override
         protected void onSizeChanged(int w, int h, int oldW, int oldH) {
             super.onSizeChanged(w, h, oldW, oldH);
