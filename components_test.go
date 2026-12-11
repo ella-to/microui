@@ -137,14 +137,19 @@ func TestChoicesDrawn(t *testing.T) {
 		})
 	}
 	frame()
-	p := at.Center()
-	c.InputMouseMove(p.X, p.Y)
-	frame()
-	frame()
-	c.InputMouseDown(p.X, p.Y, MouseLeft)
-	frame()
-	if !x.sw {
-		t.Fatal("clicking a drawn switch did nothing")
+	// On its label, on the switch itself, and in between.
+	for _, p := range []Vec2{{at.X + 2, at.Center().Y}, {at.X + at.W - 4, at.Center().Y}, at.Center()} {
+		was := x.sw
+		c.InputMouseMove(p.X, p.Y)
+		frame()
+		frame()
+		c.InputMouseDown(p.X, p.Y, MouseLeft)
+		frame()
+		c.InputMouseUp(p.X, p.Y, MouseLeft)
+		frame()
+		if x.sw == was {
+			t.Errorf("clicking a drawn switch at %v, of %v, did nothing", p, at)
+		}
 	}
 }
 
