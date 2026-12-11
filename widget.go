@@ -28,6 +28,8 @@ const (
 	WidgetTextbox
 	// WidgetTextarea is a multi-line text field.
 	WidgetTextarea
+	// WidgetView is a View, with what is in it.
+	WidgetView
 )
 
 // WidgetSet is a set of widget kinds.
@@ -85,6 +87,13 @@ type Widget struct {
 	Focused bool  // whether the field should have the keyboard
 	Accent  Color // caret
 	Select  Color // selection highlight
+
+	// WidgetView, complete once CommandWidgetEnd is reached
+	View  View
+	Shift Vec2 // how far Rect is from where what is in it was laid out
+
+	// WidgetGroup
+	Inert bool // ignore the user, along with everything inside
 
 	// WidgetScroll, complete once CommandWidgetEnd is reached
 	Content Vec2 // scrollable extent

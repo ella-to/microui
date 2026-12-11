@@ -138,6 +138,11 @@ type Context struct {
 	widgetShift  Vec2         // scroll offset applied to mousePos
 	actions      []ID         // activated widgets, consumed by their controls
 	edits        []widgetEdit // text fields' new values
+	gestures     []viewGesture
+
+	viewStack []viewScope
+	views     map[ID]viewState
+	tweens    map[ID]tween
 
 	textLines []textLine // scratch for wrapText
 
@@ -148,7 +153,7 @@ type Context struct {
 
 // New allocates and initializes a Context with the default style.
 func New() *Context {
-	c := &Context{containers: map[ID]*Container{}, treenodes: map[ID]int{}}
+	c := &Context{containers: map[ID]*Container{}, treenodes: map[ID]int{}, views: map[ID]viewState{}}
 	c.DrawFrame = defaultDrawFrame
 	c.style = DefaultStyle()
 	c.Style = &c.style
@@ -191,6 +196,8 @@ func (c *Context) End() {
 	switch {
 	case len(c.containerStack) != 0:
 		panic("microui: unbalanced container stack at End (missing EndWindow/EndPanel/EndPopup?)")
+	case len(c.viewStack) != 0:
+		panic("microui: unbalanced views at End (missing EndView?)")
 	case len(c.clipStack) != 0:
 		panic("microui: unbalanced clip stack at End (missing PopClipRect?)")
 	case len(c.idStack) != 0:
@@ -228,6 +235,7 @@ func (c *Context) End() {
 	c.actions = c.actions[:0]
 	clear(c.edits) // let go of the text
 	c.edits = c.edits[:0]
+	c.gestures = c.gestures[:0]
 	c.mousePressed = 0
 	c.scrollDelta = Vec2{}
 	c.lastMousePos = c.mousePos
