@@ -28,6 +28,15 @@ that someone who has not seen the investigation can pick it up.
 | W5 | **NO** | Not reading an event's text: 902 µs per 100 events | 866 µs (−4%): too small, and the runs overlap |
 | W1 | Done | Creating 400 views with text, none pressable: 4.0–4.4 ms in Chrome | 3.7–3.8 ms (about −10%, lower in every round). The non-passive `touchmove` is now only on draggable views, so touches elsewhere no longer delay scrolling (not measurable here) |
 | W3 | **NO** | Creating 400 views with a motion: 3.6–4.0 ms | 3.6–4.1 ms: no difference |
+| X4 | **NO** | Changing the color and place of 400 views: 0.7–0.8 ms in Chrome | 0.7 ms: no difference |
+| W2 | **NO** | Moving 400 animated views cost 1.4–2.8 ms of layout in all, in Chrome | Not worth the change; headless Chrome runs too few animation frames to show more |
+| X2 | **NO** | Drawing only on input in a terminal needs a new `RunOption`: public API | |
+| X5 | **NO** | A box command needs a new method on renderers: public API | |
+| C5 | **NO** | The covered screen costs about 12 µs of a 14 µs frame here, perhaps 50 µs on a phone | Avoiding it means showing stale content during a back swipe, or new events from every platform |
+| A1 | **NO** | Android emulator, layout time over a run: chat 134 ms, long list 68 ms, rearranging 25 ms | 144 ms, 74 ms, 25 ms: no gain |
+| A3 | **NO** | Draw time: long list 175 ms, chat 76 ms | 163 ms, 80 ms: within the noise |
+| A2 | **NO** | Flipping switches: 39 ms of frame work; long list 488 ms | 36 ms, 495 ms: within the noise |
+| H1 | **NO** | Flinging the long list, all of Go and the host's work averages about 1 ms of a 16.7 ms frame on the emulator | View creation is part of that: too little to win back with a pool |
 
 ## Read this first
 
