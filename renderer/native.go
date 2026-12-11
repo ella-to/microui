@@ -341,6 +341,8 @@ loop:
 			}
 			ctx.InputGesture(e.id, res|microui.ResSwipe(microui.Swipe(e.x>>1)))
 			break loop
+		case host.Dismiss:
+			ctx.InputDismiss()
 		case host.Drag:
 			ctx.InputDrag(e.id, microui.DragPhase(e.value), e.x, e.y)
 			break loop
@@ -514,6 +516,8 @@ func (n *Native) event(e host.Event) {
 		n.scene.NoteScroll(e.Slot, x, y)
 		ev.id = id
 		n.scrolls = append(n.scrolls, ev)
+	case host.Dismiss:
+		n.queue = append(n.queue, ev)
 	case host.Move:
 		if i := len(n.queue) - 1; i >= 0 && n.queue[i].kind == host.Move {
 			n.queue[i] = ev // only the latest position matters

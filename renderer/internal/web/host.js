@@ -5,7 +5,7 @@ globalThis.microuiHost = function () {
   "use strict";
 
   const VIEWPORT = 2, ACTION = 3, SCROLL = 4, MOVE = 5, DOWN = 6, UP = 7, SCROLLBAR = 8,
-    EDIT = 9, FOCUS = 10, GESTURE = 11, BACK = 12, URL_IS = 13, SLIDE = 14, KEYBOARD = 15, APPEARANCE = 17, DRAG = 18, PULL = 19;
+    EDIT = 9, FOCUS = 10, GESTURE = 11, BACK = 12, URL_IS = 13, SLIDE = 14, KEYBOARD = 15, APPEARANCE = 17, DRAG = 18, PULL = 19, DISMISS = 20;
   const GROUP = 1, CLIP = 2, SCROLLER = 3, BUTTON = 4, BOX = 5, TEXT = 6, ICON = 7,
     FIELD = 8, AREA = 9, VIEW = 10, IMAGE = 11,
     SLIDER = 12, DATE = 13;
@@ -833,6 +833,15 @@ globalThis.microuiHost = function () {
       send(kind, 0, ev.clientX - o.left, ev.clientY - o.top, ev.pointerType === "touch" ? 1 : 0);
     };
     on(root, "pointerdown", pointer(DOWN));
+    // A browser takes the focus from a field as soon as anything else is
+    // pressed. Here a button leaves it be, so that the keyboard stays up, and
+    // the app has its say about a press on nothing.
+    root.addEventListener("mousedown", (ev) => {
+      if (document.activeElement?.classList.contains("mui-f") && !ev.target.closest(".mui-f, .mui-r")) ev.preventDefault();
+    }, { signal: off.signal });
+    on(root, "click", (ev) => {
+      if (document.activeElement?.classList.contains("mui-f") && !ev.target.closest(".mui-b, .mui-f, .mui-p, .mui-r")) send(DISMISS, 0);
+    });
     on(window, "keydown", (ev) => { if (ev.key === "Escape") send(BACK, 0); });
     on(window, "popstate", () => send(URL_IS, 0, 0, 0, 0, 0, 0, 0, address()));
     if (address() !== "/") send(URL_IS, 0, 0, 0, 0, 0, 0, 0, address());

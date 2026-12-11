@@ -53,7 +53,7 @@ import java.util.regex.Pattern;
  */
 final class Host {
     static final int EV_ATTACH = 1, EV_VIEWPORT = 2, EV_ACTION = 3, EV_SCROLL = 4;
-    static final int EV_MOVE = 5, EV_DOWN = 6, EV_UP = 7, EV_FOCUS = 10, EV_GESTURE = 11, EV_SLIDE = 14, EV_KEYBOARD = 15, EV_CORNERS = 16, EV_APPEARANCE = 17, EV_DRAG = 18, EV_PULL = 19;
+    static final int EV_MOVE = 5, EV_DOWN = 6, EV_UP = 7, EV_FOCUS = 10, EV_GESTURE = 11, EV_SLIDE = 14, EV_KEYBOARD = 15, EV_CORNERS = 16, EV_APPEARANCE = 17, EV_DRAG = 18, EV_PULL = 19, EV_DISMISS = 20;
 
     static final int KIND_SCROLL = 3, KIND_BUTTON = 4;
     static final int KIND_BOX = 5, KIND_TEXT = 6, KIND_ICON = 7;
@@ -422,6 +422,13 @@ final class Host {
             inputMethod().showSoftInput(on, 0);
         } else if (off != null) {
             leaveField();
+        }
+    }
+
+    /** Reports a tap on nothing in particular, which may put the keyboard away. */
+    static void dismiss() {
+        if (surface.findFocus() instanceof Views.Field) {
+            nativeEvent(EV_DISMISS, 0, 0, 0, 0, 0, 0, 0);
         }
     }
 

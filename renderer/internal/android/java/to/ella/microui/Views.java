@@ -243,7 +243,7 @@ final class Views {
                     kind = Host.EV_MOVE;
                     break;
                 case MotionEvent.ACTION_UP:
-                    Host.leaveField(); // a tap on nothing in particular
+                    Host.dismiss();
                     kind = Host.EV_UP;
                     break;
                 case MotionEvent.ACTION_CANCEL:

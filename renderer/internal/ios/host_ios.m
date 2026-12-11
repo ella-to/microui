@@ -13,7 +13,7 @@ extern void muiGoEvent(int32_t kind, int32_t slot, float a, float b, float c, fl
 extern void muiGoEdit(int32_t slot, char *s, int n);
 extern void muiGoFrame(void);
 
-enum { EvViewport = 2, EvAction, EvScroll, EvMove, EvDown, EvUp, EvFocus = 10, EvGesture, EvSlide = 14, EvKeyboard, EvCorners, EvAppearance, EvDrag, EvPull };
+enum { EvViewport = 2, EvAction, EvScroll, EvMove, EvDown, EvUp, EvFocus = 10, EvGesture, EvSlide = 14, EvKeyboard, EvCorners, EvAppearance, EvDrag, EvPull, EvDismiss };
 enum { KindGroup = 1, KindClip, KindScroll, KindButton, KindBox, KindText, KindIcon, KindField, KindArea, KindView, KindImage, KindSlider, KindDate };
 enum { OpCreate = 1, OpRemove, OpMove, OpProps, OpBackground, OpForget, OpExit };
 enum {
@@ -1583,7 +1583,7 @@ void muiRequestFrame(void) {
     [k.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
     [k.widthAnchor constraintEqualToConstant:1],
   ]];
-  // A tap on nothing in particular puts the keyboard away.
+  // A tap on nothing in particular may put the keyboard away.
   UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped)];
   tap.cancelsTouchesInView = NO;
   tap.delegate = self;
@@ -1592,11 +1592,15 @@ void muiRequestFrame(void) {
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)touch {
   for (UIView *v = touch.view; v; v = v.superview)
-    if ([v isKindOfClass:UIControl.class] || [v isKindOfClass:MUIArea.class]) return NO;
+    if ([v isKindOfClass:UIControl.class] || [v isKindOfClass:MUIArea.class] ||
+        ([v isKindOfClass:MUIPane.class] && ((MUIPane *)v).bits & StatePressable))
+      return NO;
   return YES;
 }
 
-- (void)tapped { [root endEditing:YES]; }
+- (void)tapped {
+  if (editing) muiGoEvent(EvDismiss, 0, 0, 0, 0, 0, 0, 0);
+}
 
 - (void)keyboardMoved {
   CGFloat h = root.bounds.size.height - self.keyboard.frame.origin.y;

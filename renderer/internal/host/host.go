@@ -106,6 +106,8 @@ const (
 	// Pull: the view in Slot is being swiped to reveal what is behind it. A is
 	// the microui.Pull.
 	Pull
+	// Dismiss: the user tapped where there is nothing.
+	Dismiss
 )
 
 // Event is something that happened on the platform, in layout units.
