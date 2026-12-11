@@ -6,20 +6,29 @@ import android.content.res.ColorStateList;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.Rect;
 import android.graphics.drawable.Animatable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.StateListDrawable;
+import android.os.Build;
+import android.text.Editable;
+import android.text.InputType;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.inputmethod.BaseInputConnection;
+import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.HorizontalScrollView;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
@@ -30,6 +39,10 @@ final class Views {
     private static final int FRAME = 1, CLIP = 1 << 1, TEXT = 1 << 2, FONT = 1 << 3, INK = 1 << 4;
     private static final int FILL = 1 << 5, RADIUS = 1 << 6, STATE = 1 << 7, ICON = 1 << 8;
     private static final int CONTENT = 1 << 9, SCROLL = 1 << 10;
+    private static final int PAD = 1 << 11, HINT = 1 << 12, TRAITS = 1 << 13, ACCENT = 1 << 14;
+
+    private static final int NO_CORRECT = 1 << 16, PASSWORD = 1 << 17;
+    private static final int READ_ONLY = 1 << 18, SELECT_ON_FOCUS = 1 << 19;
 
     private Views() {}
 
@@ -52,6 +65,10 @@ final class Views {
                 break;
             case Host.KIND_BOX:
                 n = new Box(c);
+                break;
+            case Host.KIND_FIELD:
+            case Host.KIND_AREA:
+                n = new Field(c, kind == Host.KIND_AREA);
                 break;
             case Host.KIND_TEXT:
                 n = new Text(c);
@@ -144,6 +161,14 @@ final class Views {
             }
         }
 
+        /** Moves child v to just before another, or to the end. It keeps the focus if it has it. */
+        void move(View v, View before) {
+            detachViewFromParent(v);
+            attachViewToParent(v, before == null ? -1 : indexOfChild(before), v.getLayoutParams());
+            requestLayout();
+            invalidate();
+        }
+
         private static final int[] here = new int[2], origin = new int[2];
 
         /** Touches nothing else wanted go to Go as a pointer. */
@@ -159,6 +184,9 @@ final class Views {
                     kind = Host.EV_MOVE;
                     break;
                 case MotionEvent.ACTION_UP:
+                    Host.leaveField(); // a tap on nothing in particular
+                    kind = Host.EV_UP;
+                    break;
                 case MotionEvent.ACTION_CANCEL:
                     kind = Host.EV_UP;
                     break;
@@ -179,6 +207,13 @@ final class Views {
 
         Surface(Context c) {
             super(c);
+            // Hold the focus whenever no field does. Android would otherwise
+            // give it to the first field there is, raising the keyboard.
+            setFocusableInTouchMode(true);
+            setDescendantFocusability(FOCUS_BEFORE_DESCENDANTS);
+            if (Build.VERSION.SDK_INT >= 26) {
+                setDefaultFocusHighlightEnabled(false);
+            }
         }
 
         @Override
@@ -251,8 +286,6 @@ final class Views {
             across.addView(content, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
             addView(across, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
             setOverScrollMode(OVER_SCROLL_IF_CONTENT_SCROLLS);
-            // Children focusing themselves must not scroll the view.
-            setDescendantFocusability(FOCUS_BEFORE_DESCENDANTS);
         }
 
         @Override
@@ -495,7 +528,7 @@ final class Views {
 
     /** A push button. */
     static final class PushButton extends Button implements Node {
-        private int slot, ink, fill, hover, press, line, radius, state;
+        private int slot, ink, fill, hover, press, line, radius, state, pad;
         private Host.Font font;
         private boolean themed; // as styled so far
         private boolean styled;
@@ -569,6 +602,9 @@ final class Views {
             if ((mask & STATE) != 0) {
                 state = ops.getInt();
             }
+            if ((mask & PAD) != 0) {
+                pad = ops.getInt();
+            }
             restyle(mask);
         }
 
@@ -640,7 +676,7 @@ final class Views {
 
         /** Makes room for the spinner, so that it and the text are aligned as one. */
         private void padForSpinner() {
-            int pad = px(12), room = spinner == null ? 0 : px(20) + (getText().length() > 0 ? px(8) : 0);
+            int pad = px(this.pad), room = spinner == null ? 0 : px(20) + (getText().length() > 0 ? px(8) : 0);
             setPadding(pad + room, 0, pad, 0);
         }
 
@@ -663,7 +699,7 @@ final class Views {
             } else if ((state & Host.RIGHT) != 0) {
                 x += space - text;
             }
-            int room = getPaddingLeft() - px(12);
+            int room = getPaddingLeft() - px(pad);
             c.save();
             // A TextView scrolls to align its text, which is not for us.
             c.translate(getScrollX() + x - room, getScrollY() + (getHeight() - px(20)) / 2f);
@@ -684,6 +720,360 @@ final class Views {
             g.setColor(color);
             g.setCornerRadius(Math.min(px(radius), Math.min(p.width, p.height) / 2f));
             if (line >>> 24 != 0) {
+                g.setStroke(px(1), line);
+            }
+            return g;
+        }
+    }
+
+    /** A text field, of one line or (an area) several. */
+    static final class Field extends EditText implements Node {
+        private final boolean area;
+        private int slot, ink, fill, hover, press, line, radius, state, pad, traits, caret, selection;
+        private Host.Font font;
+        private boolean themed; // as styled so far
+        private boolean styled;
+        private boolean showing; // the program, not the user, is changing the text
+
+        Field(Context c, boolean area) {
+            super(c);
+            this.area = area;
+            addTextChangedListener(
+                    new TextWatcher() {
+                        @Override
+                        public void beforeTextChanged(CharSequence s, int at, int n, int after) {}
+
+                        @Override
+                        public void onTextChanged(CharSequence s, int at, int before, int n) {}
+
+                        @Override
+                        public void afterTextChanged(Editable e) {
+                            if (!showing && slot > 0) {
+                                Host.nativeEdit(slot, e.toString());
+                            }
+                        }
+                    });
+            setOnEditorActionListener(
+                    (v, action, e) -> {
+                        if (area) {
+                            return false; // Return starts a new line
+                        }
+                        // A hardware key arrives as a press and a release.
+                        if (slot > 0 && (e == null || e.getAction() == KeyEvent.ACTION_DOWN)) {
+                            submit();
+                        }
+                        return true;
+                    });
+        }
+
+        private void submit() {
+            int[] here = new int[2], origin = new int[2];
+            getLocationInWindow(here);
+            Host.surface.getLocationInWindow(origin);
+            Host.nativeEvent(
+                    Host.EV_ACTION, slot,
+                    (here[0] - origin[0] + getWidth() / 2f) / Host.density,
+                    (here[1] - origin[1] + getHeight() / 2f) / Host.density, 1, 0, 0, 0);
+        }
+
+        @Override
+        public boolean onKeyDown(int code, KeyEvent e) {
+            if (area && code == KeyEvent.KEYCODE_ENTER && e.isCtrlPressed() && slot > 0) {
+                submit();
+                return true;
+            }
+            return super.onKeyDown(code, e);
+        }
+
+        @Override
+        public boolean onKeyUp(int code, KeyEvent e) {
+            // Pressing Return may have moved the focus here. Releasing it must
+            // not move it on again, as it does by default.
+            return !area && code == KeyEvent.KEYCODE_ENTER || super.onKeyUp(code, e);
+        }
+
+        @Override
+        public void setSlot(int s) {
+            slot = s;
+        }
+
+        @Override
+        protected void onFocusChanged(boolean on, int direction, Rect from) {
+            super.onFocusChanged(on, direction, from);
+            if (slot > 0) {
+                Host.nativeEvent(Host.EV_FOCUS, slot, on ? 1 : 0, 0, 0, 0, 0, 0);
+            }
+            if (themed) {
+                setBackground(background());
+            }
+        }
+
+        @Override
+        @SuppressLint("ClickableViewAccessibility")
+        public boolean onTouchEvent(MotionEvent e) {
+            // An area scrolls its own text before what it is in scrolls.
+            if (area && hasFocus() && (canScrollVertically(1) || canScrollVertically(-1))) {
+                getParent().requestDisallowInterceptTouchEvent(true);
+            }
+            return super.onTouchEvent(e);
+        }
+
+        @Override
+        public void props(int mask, ByteBuffer ops) {
+            if ((mask & FRAME) != 0) {
+                if (((Place) getLayoutParams()).read(ops)) {
+                    mask |= RADIUS << 16; // a pill's corners depend on its size
+                }
+                place(this);
+            }
+            String text = (mask & TEXT) != 0 ? Host.readText(ops) : null;
+            if ((mask & FONT) != 0) {
+                font = Host.readFont(ops);
+            }
+            if ((mask & INK) != 0) {
+                ink = ops.getInt();
+            }
+            if ((mask & FILL) != 0) {
+                fill = ops.getInt();
+                hover = ops.getInt();
+                press = ops.getInt();
+                line = ops.getInt();
+            }
+            if ((mask & RADIUS) != 0) {
+                radius = ops.getInt();
+            }
+            if ((mask & STATE) != 0) {
+                state = ops.getInt();
+            }
+            if ((mask & PAD) != 0) {
+                pad = ops.getInt();
+            }
+            if ((mask & HINT) != 0) {
+                setHint(Host.readText(ops));
+            }
+            if ((mask & TRAITS) != 0) {
+                traits = ops.getInt();
+                applyTraits();
+            }
+            if ((mask & ACCENT) != 0) {
+                caret = ops.getInt();
+                selection = ops.getInt();
+            }
+            if ((mask & ~(FRAME | TEXT)) != 0) {
+                restyle(mask);
+            }
+            if (text != null) {
+                show(text); // last: traits and style affect what is kept of it
+            }
+            if ((mask & STATE) != 0) {
+                // Only when Go says so: it is not told again what it did not change.
+                boolean want = (state & Host.FOCUSED) != 0;
+                if (want && !hasFocus()) {
+                    Host.focusOn = this;
+                } else if (!want && hasFocus()) {
+                    Host.focusOff = this;
+                }
+            }
+        }
+
+        /** Replaces the text, leaving the caret where it was. */
+        private void show(String s) {
+            String was = getText().toString();
+            if (was.equals(s)) {
+                return;
+            }
+            int from = getSelectionStart(), to = getSelectionEnd();
+            showing = true;
+            if ((traits & READ_ONLY) != 0) {
+                setText(s);
+            } else {
+                // Only the part that differs, so as not to disturb an input
+                // method that is in the middle of a word elsewhere.
+                int max = Math.min(was.length(), s.length()), a = 0, b = 0;
+                while (a < max && was.charAt(a) == s.charAt(a)) {
+                    a++;
+                }
+                while (b < max - a && was.charAt(was.length() - 1 - b) == s.charAt(s.length() - 1 - b)) {
+                    b++;
+                }
+                boolean composing = BaseInputConnection.getComposingSpanStart(getText()) >= 0;
+                getText().replace(a, was.length() - b, s, a, s.length() - b);
+                if (composing && hasFocus()) {
+                    Host.keyboard().restartInput(this); // it holds a word that is no more
+                }
+            }
+            showing = false;
+            if (hasFocus() && from >= 0 && to >= 0) {
+                int n = getText().length();
+                setSelection(Math.min(from, n), Math.min(to, n));
+            }
+        }
+
+        /** Configures the keyboard. Values index microui.Keyboard and so on. */
+        private void applyTraits() {
+            boolean secret = (traits & PASSWORD) != 0;
+            int type;
+            switch (traits & 15) {
+                case 3: // number
+                    type = InputType.TYPE_CLASS_NUMBER;
+                    if (secret) {
+                        type |= InputType.TYPE_NUMBER_VARIATION_PASSWORD;
+                    }
+                    break;
+                case 4: // decimal
+                    type = InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL;
+                    break;
+                case 5: // phone
+                    type = InputType.TYPE_CLASS_PHONE;
+                    break;
+                default:
+                    type = InputType.TYPE_CLASS_TEXT;
+                    if (secret) {
+                        type |= InputType.TYPE_TEXT_VARIATION_PASSWORD;
+                        break;
+                    }
+                    if ((traits & 15) == 1) {
+                        type |= InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS;
+                    } else if ((traits & 15) == 2) {
+                        type |= InputType.TYPE_TEXT_VARIATION_URI;
+                    }
+                    type |=
+                            (traits & NO_CORRECT) != 0
+                                    ? InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                                    : InputType.TYPE_TEXT_FLAG_AUTO_CORRECT;
+                    int[] caps = {
+                        InputType.TYPE_TEXT_FLAG_CAP_SENTENCES, 0,
+                        InputType.TYPE_TEXT_FLAG_CAP_WORDS, InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS,
+                    };
+                    type |= caps[(traits >> 8) & 3];
+            }
+            if (area) {
+                type |= InputType.TYPE_TEXT_FLAG_MULTI_LINE;
+            }
+            int[] actions = {
+                EditorInfo.IME_ACTION_UNSPECIFIED, EditorInfo.IME_ACTION_DONE, EditorInfo.IME_ACTION_GO,
+                EditorInfo.IME_ACTION_NEXT, EditorInfo.IME_ACTION_SEARCH, EditorInfo.IME_ACTION_SEND,
+            };
+            int action = (traits >> 4) & 15;
+            setImeOptions(
+                    (action < actions.length ? actions[action] : 0)
+                            | EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                            | EditorInfo.IME_FLAG_NO_FULLSCREEN);
+            showing = true; // some of these set the text again
+            setInputType(type);
+            setSelectAllOnFocus((traits & SELECT_ON_FOCUS) != 0);
+            boolean fixed = (traits & READ_ONLY) != 0;
+            setShowSoftInputOnFocus(!fixed);
+            if (fixed) {
+                setKeyListener(null); // nothing changes it...
+                setTextIsSelectable(true); // ...but it can be copied from
+            }
+            showing = false;
+            if (Build.VERSION.SDK_INT >= 26) {
+                String[] hints = {
+                    null, "username", "password", "newPassword", "smsOTPCode",
+                    "emailAddress", "personName", "phoneNumber", "postalAddress",
+                };
+                int hint = (traits >> 12) & 15;
+                if (hint > 0 && hint < hints.length) {
+                    setAutofillHints(hints[hint]);
+                } else {
+                    setAutofillHints((String[]) null);
+                }
+                setImportantForAutofill(hint > 0 ? IMPORTANT_FOR_AUTOFILL_YES : IMPORTANT_FOR_AUTOFILL_NO);
+            }
+        }
+
+        private void restyle(int mask) {
+            boolean want = (state & Host.PLATFORM_LOOK) == 0;
+            boolean all = !styled || want != themed;
+            styled = true;
+            themed = want;
+
+            setEnabled((state & Host.DISABLED) == 0);
+            if (all) {
+                if (themed) {
+                    setIncludeFontPadding(false);
+                    setMinWidth(0);
+                    setMinHeight(0);
+                    setMinimumWidth(0);
+                    setMinimumHeight(0);
+                } else {
+                    // What an EditText made from scratch would have.
+                    EditText e = new EditText(getContext());
+                    setBackground(e.getBackground());
+                    setPadding(e.getPaddingLeft(), e.getPaddingTop(), e.getPaddingRight(), e.getPaddingBottom());
+                    setTextColor(e.getTextColors());
+                    setHintTextColor(e.getHintTextColors());
+                    setHighlightColor(e.getHighlightColor());
+                    setTextSize(TypedValue.COMPLEX_UNIT_PX, e.getTextSize());
+                    setTypeface(e.getTypeface());
+                    setAlpha(1);
+                }
+            }
+            if (themed) {
+                if (all || (mask & (FONT | TRAITS)) != 0) { // an input type brings its own typeface
+                    setTypeface(font.paint.getTypeface());
+                    setTextSize(TypedValue.COMPLEX_UNIT_PX, font.paint.getTextSize());
+                }
+                int p = px(pad);
+                setPadding(p, area ? p : 0, p, area ? p : 0);
+                setTextColor(ink);
+                setHintTextColor((ink & 0xffffff) | (ink >>> 24) * 45 / 100 << 24);
+                setHighlightColor(selection);
+                setAlpha(isEnabled() ? 1 : 0.45f);
+                setBackground(background());
+                if (all || (mask & ACCENT) != 0) {
+                    tint();
+                }
+            }
+            int h = Gravity.START, align = TEXT_ALIGNMENT_TEXT_START; // by the text's own direction
+            if ((state & Host.CENTER) != 0) {
+                h = Gravity.CENTER_HORIZONTAL;
+                align = TEXT_ALIGNMENT_CENTER;
+            } else if ((state & Host.RIGHT) != 0) {
+                h = Gravity.RIGHT;
+                align = TEXT_ALIGNMENT_VIEW_END;
+            }
+            setTextAlignment(align);
+            setGravity(h | (area ? Gravity.TOP : Gravity.CENTER_VERTICAL));
+        }
+
+        /** Colors the caret and the selection handles. */
+        private void tint() {
+            if (Build.VERSION.SDK_INT < 29) {
+                return;
+            }
+            GradientDrawable bar = new GradientDrawable();
+            bar.setColor(caret);
+            bar.setSize(px(2), 0);
+            setTextCursorDrawable(bar);
+            Drawable d = getTextSelectHandle();
+            if (d != null) {
+                d.mutate().setTint(caret);
+                setTextSelectHandle(d);
+            }
+            d = getTextSelectHandleLeft();
+            if (d != null) {
+                d.mutate().setTint(caret);
+                setTextSelectHandleLeft(d);
+            }
+            d = getTextSelectHandleRight();
+            if (d != null) {
+                d.mutate().setTint(caret);
+                setTextSelectHandleRight(d);
+            }
+        }
+
+        private Drawable background() {
+            Place p = (Place) getLayoutParams();
+            GradientDrawable g = new GradientDrawable();
+            boolean on = hasFocus();
+            g.setColor(on ? press : fill);
+            g.setCornerRadius(Math.min(px(radius), Math.min(p.width, p.height) / 2f));
+            if (on) {
+                g.setStroke(px(2) * 3 / 4, caret);
+            } else if (line >>> 24 != 0) {
                 g.setStroke(px(1), line);
             }
             return g;

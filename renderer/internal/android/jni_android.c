@@ -9,7 +9,7 @@
 
 static JavaVM *vm;
 static jclass host;
-static jmethodID mApply, mDefineFont, mTextWidth, mRequestFrame, mStop;
+static jmethodID mApply, mDefineFont, mTextWidth, mRequestFrame, mStop, mSetClipboard;
 
 jint JNI_OnLoad(JavaVM *v, void *reserved) {
   vm = v;
@@ -25,6 +25,7 @@ JNIEXPORT void JNICALL Java_to_ella_microui_Host_nativeStart(JNIEnv *env, jclass
     mDefineFont = (*env)->GetStaticMethodID(env, cls, "defineFont", "(IFIZLjava/lang/String;)F");
     mTextWidth = (*env)->GetStaticMethodID(env, cls, "textWidth", "(ILjava/lang/String;)F");
     mRequestFrame = (*env)->GetStaticMethodID(env, cls, "requestFrame", "()V");
+    mSetClipboard = (*env)->GetStaticMethodID(env, cls, "setClipboard", "(Ljava/lang/String;)V");
     mStop = (*env)->GetStaticMethodID(env, cls, "stop", "()V");
   }
   muiGoStart();
@@ -33,6 +34,13 @@ JNIEXPORT void JNICALL Java_to_ella_microui_Host_nativeStart(JNIEnv *env, jclass
 JNIEXPORT void JNICALL Java_to_ella_microui_Host_nativeEvent(JNIEnv *env, jclass cls, jint kind, jint slot, jfloat a,
                                                              jfloat b, jfloat c, jfloat d, jfloat e, jfloat f) {
   muiGoEvent(kind, slot, a, b, c, d, e, f);
+}
+
+JNIEXPORT void JNICALL Java_to_ella_microui_Host_nativeEdit(JNIEnv *env, jclass cls, jint slot, jstring text) {
+  const jchar *s = (*env)->GetStringChars(env, text, NULL);
+  if (!s) return; // out of memory
+  muiGoEdit(slot, (uint16_t *)s, (*env)->GetStringLength(env, text));
+  (*env)->ReleaseStringChars(env, text, s);
 }
 
 JNIEXPORT void JNICALL Java_to_ella_microui_Host_nativeFrame(JNIEnv *env, jclass cls) { muiGoFrame(); }
@@ -99,6 +107,14 @@ double muiTextWidth(int32_t font, const uint16_t *s, int n) {
   check(env);
   (*env)->DeleteLocalRef(env, str);
   return w;
+}
+
+void muiSetClipboard(const uint16_t *s, int n) {
+  JNIEnv *env = ui();
+  jstring str = (*env)->NewString(env, s, n);
+  (*env)->CallStaticVoidMethod(env, host, mSetClipboard, str);
+  check(env);
+  (*env)->DeleteLocalRef(env, str);
 }
 
 void muiLog(const char *s) { __android_log_write(ANDROID_LOG_INFO, "microui", s); }

@@ -77,6 +77,11 @@ func (androidHost) Apply(ops []byte) {
 	C.muiApply(unsafe.Pointer(unsafe.SliceData(ops)), C.int(len(ops)))
 }
 
+func (androidHost) SetClipboard(text string) {
+	p, n := chars(text)
+	C.muiSetClipboard(p, n)
+}
+
 func (androidHost) RequestFrame() { C.muiRequestFrame() }
 
 func (androidHost) Run(h host.Handler) error {
@@ -154,6 +159,14 @@ func muiGoEvent(kind, slot C.int32_t, a, b, c, d, e, f C.float) {
 	}
 }
 
+//export muiGoEdit
+func muiGoEdit(slot C.int32_t, s *C.uint16_t, n C.int) {
+	text := string(utf16.Decode(unsafe.Slice((*uint16)(unsafe.Pointer(s)), int(n))))
+	if h := current(); h != nil {
+		h.Event(host.Event{Kind: host.Edit, Slot: int32(slot), Text: text})
+	}
+}
+
 // seen is the handler that already knows the viewport. UI thread only.
 var seen host.Handler
 
@@ -175,6 +188,3 @@ func muiGoFrame() {
 	}
 	h.Frame()
 }
-
-// SetClipboard is yet to come.
-func (androidHost) SetClipboard(string) {}

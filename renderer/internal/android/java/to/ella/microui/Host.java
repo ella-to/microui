@@ -1,8 +1,12 @@
 package to.ella.microui;
 
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Handler;
@@ -14,6 +18,7 @@ import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -27,12 +32,14 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 final class Host {
     static final int EV_ATTACH = 1, EV_VIEWPORT = 2, EV_ACTION = 3, EV_SCROLL = 4;
-    static final int EV_MOVE = 5, EV_DOWN = 6, EV_UP = 7;
+    static final int EV_MOVE = 5, EV_DOWN = 6, EV_UP = 7, EV_FOCUS = 10;
 
     static final int KIND_SCROLL = 3, KIND_BUTTON = 4;
     static final int KIND_BOX = 5, KIND_TEXT = 6, KIND_ICON = 7;
+    static final int KIND_FIELD = 8, KIND_AREA = 9;
 
     static final int LOADING = 1, DISABLED = 2, PLATFORM_LOOK = 4, CENTER = 8, RIGHT = 16;
+    static final int FOCUSED = 32;
 
     /** A font and its position in a line. Sizes are in pixels. */
     static final class Font {
@@ -57,6 +64,8 @@ final class Host {
 
     static native void nativeEvent(
             int kind, int slot, float a, float b, float c, float d, float e, float f);
+
+    static native void nativeEdit(int slot, String text);
 
     static native void nativeFrame();
 
@@ -111,7 +120,10 @@ final class Host {
         WindowInsets in = surface.insets;
         if (in != null && Build.VERSION.SDK_INT >= 30) {
             android.graphics.Insets i =
-                    in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                    in.getInsets(
+                            WindowInsets.Type.systemBars()
+                                    | WindowInsets.Type.displayCutout()
+                                    | WindowInsets.Type.ime());
             l = i.left;
             t = i.top;
             r = i.right;
@@ -122,9 +134,26 @@ final class Host {
             r = in.getSystemWindowInsetRight();
             b = in.getSystemWindowInsetBottom();
         }
+        if (b > covered) {
+            reveal = true; // the keyboard came up: keep what is typed in clear of it
+        }
+        covered = b;
         nativeEvent(
                 EV_VIEWPORT, 0, surface.getWidth() / density, surface.getHeight() / density,
                 t / density, r / density, b / density, l / density);
+    }
+
+    private static int covered; // at the bottom, in pixels
+    private static boolean reveal;
+
+    /** Scrolls the focused field into view. */
+    private static void reveal() {
+        View f = surface.findFocus();
+        if (f instanceof Views.Field) {
+            int margin = Views.px(8);
+            f.requestRectangleOnScreen(
+                    new Rect(0, -margin, f.getWidth(), f.getHeight() + margin), false);
+        }
     }
 
     /** Safe from any thread. */
@@ -144,6 +173,10 @@ final class Host {
                 framePending.set(false);
                 if (activity != null) {
                     nativeFrame();
+                    if (reveal) {
+                        reveal = false;
+                        main.post(Host::reveal); // once this frame is laid out
+                    }
                 }
             };
 
@@ -183,8 +216,44 @@ final class Host {
         return (m.descent - m.ascent) / density;
     }
 
+    static void setClipboard(String s) {
+        ClipboardManager c = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
+        c.setPrimaryClip(ClipData.newPlainText("", s));
+    }
+
     static float textWidth(int font, String s) {
         return fonts.get(font).paint.measureText(s) / density;
+    }
+
+    // ---- focus ------------------------------------------------------------------------------
+
+    /**
+     * The field to focus or leave once a whole batch is applied. Moving from one to another must
+     * not pass through neither: the keyboard would go and come back.
+     */
+    static Views.Field focusOn, focusOff;
+
+    static InputMethodManager keyboard() {
+        return (InputMethodManager) activity.getSystemService(Context.INPUT_METHOD_SERVICE);
+    }
+
+    private static void applyFocus() {
+        Views.Field on = focusOn, off = focusOff;
+        focusOn = focusOff = null;
+        if (on != null) {
+            on.requestFocus();
+            keyboard().showSoftInput(on, 0);
+        } else if (off != null) {
+            leaveField();
+        }
+    }
+
+    /** Takes the focus from the field that has it, if any, and puts the keyboard away. */
+    static void leaveField() {
+        if (surface.findFocus() instanceof Views.Field) {
+            surface.requestFocus();
+            keyboard().hideSoftInputFromWindow(surface.getWindowToken(), 0);
+        }
     }
 
     // ---- batches ----------------------------------------------------------------------------
@@ -207,16 +276,16 @@ final class Host {
                 case 2: { // remove
                     View v = views.set(slot, null);
                     ((Views.Node) v).setSlot(-1);
+                    if (v.hasFocus()) {
+                        leaveField();
+                    }
                     ((ViewGroup) v.getParent()).removeView(v);
                     break;
                 }
                 case 3: { // move
                     int before = ops.getInt();
                     View v = views.get(slot);
-                    ViewGroup parent = (ViewGroup) v.getParent();
-                    parent.removeView(v);
-                    parent.addView(
-                            v, before == 0 ? -1 : parent.indexOfChild(views.get(before)));
+                    ((Views.Group) v.getParent()).move(v, before == 0 ? null : views.get(before));
                     break;
                 }
                 case 4: // properties
@@ -229,6 +298,7 @@ final class Host {
                     throw new IllegalStateException("microui: bad batch");
             }
         }
+        applyFocus();
     }
 
     /** Returns the view that holds v's children. */
