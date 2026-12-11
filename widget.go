@@ -445,9 +445,15 @@ func (c *Context) endWidgetBody(cnt *Container) {
 	c.endWidgetScope(cnt.widget)
 }
 
-// stickToEnd keeps a container with OptStickBottom as far from its end as it
-// was, given how far it can now be scrolled.
+// stickToEnd scrolls a container to its end if it is to be there, and keeps
+// one with OptStickBottom as far from its end as it was, given how far it can
+// now be scrolled.
 func (c *Context) stickToEnd(cnt *Container, limit int) {
+	if cnt.toEnd {
+		cnt.toEnd = false
+		cnt.Scroll.Y = limit
+		cnt.end, cnt.lastScroll = 0, limit
+	}
 	if !cnt.sticky {
 		return
 	}

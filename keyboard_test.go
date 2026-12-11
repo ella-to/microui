@@ -129,6 +129,10 @@ func TestStickBottom(t *testing.T) {
 			x.frame()
 			x.n += 5
 			at(0)
+			x.cnt.Scroll.Y -= 200
+			x.frame()
+			x.cnt.ScrollToEnd()
+			at(0)
 			x.n = 2 // everything fits
 			x.frame()
 			if x.cnt.Scroll.Y != 0 {

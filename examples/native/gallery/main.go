@@ -1,10 +1,10 @@
-// Command native is one UI that runs on iOS, Android, the web and the
+// Command gallery is one UI that runs on iOS, Android, the web and the
 // terminal:
 //
-//	go run ./cmd/microui run ios     ./examples/native
-//	go run ./cmd/microui run android ./examples/native
-//	go run ./cmd/microui run web     ./examples/native
-//	go run ./examples/native
+//	go run ./cmd/microui run ios     ./examples/native/gallery
+//	go run ./cmd/microui run android ./examples/native/gallery
+//	go run ./cmd/microui run web     ./examples/native/gallery
+//	go run ./examples/native/gallery
 //
 // It is a gallery of what microui can do, and an example of an app with several
 // screens.

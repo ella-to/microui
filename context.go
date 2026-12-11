@@ -35,6 +35,7 @@ type Container struct {
 	lastScroll int // where it was put
 	sticky     bool
 	started    bool
+	toEnd      bool // scroll there
 }
 
 // textEdit is the editing state (caret, selection, horizontal scroll) of the

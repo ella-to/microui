@@ -34,6 +34,9 @@ func (c *Context) Visible() Rect {
 // they are square or it is not known: for putting things in them.
 func (c *Context) Corners() int { return c.corners }
 
+// ScrollToEnd scrolls the container to its end.
+func (cnt *Container) ScrollToEnd() { cnt.toEnd = true }
+
 // KeyboardOverlap returns how much of the bottom of r, a rectangle of the
 // current layout such as LastRect, the keyboard covers.
 func (c *Context) KeyboardOverlap(r Rect) int {
