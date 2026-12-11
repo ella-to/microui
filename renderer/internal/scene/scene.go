@@ -532,8 +532,9 @@ func (d *Differ) rematch() {
 	// order, parents before children.
 	//
 	// A view that has an exit animation lingers on screen while that plays,
-	// along with what is in it and what it is in. Its slot is free at once:
-	// from here on only the native side knows of it.
+	// along with what is in it, and with the window it is in if that goes too.
+	// But when some other container goes, what is in it just goes with it. The
+	// slots are free at once: from here on only the native side knows of them.
 	d.linger = append(d.linger[:0], make([]int32, len(d.prev))...)
 	gone := func(i int32) bool { return i >= 0 && !d.claimed[i] }
 	for i := len(d.prev) - 1; i >= 0; i-- {
@@ -544,8 +545,13 @@ func (d *Differ) rematch() {
 		if n.motion.exit != 0 {
 			d.linger[i] = max(d.linger[i], n.motion.ms)
 		}
-		if gone(n.parent) {
+		if gone(n.parent) && d.prev[n.parent].kind == Group {
 			d.linger[n.parent] = max(d.linger[n.parent], d.linger[i])
+		}
+	}
+	for i := range d.prev {
+		if p := d.prev[i].parent; gone(int32(i)) && gone(p) && d.linger[p] == 0 {
+			d.linger[i] = 0
 		}
 	}
 	for i := len(d.prev) - 1; i >= 0; i-- {

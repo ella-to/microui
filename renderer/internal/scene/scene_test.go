@@ -507,6 +507,24 @@ func TestExit(t *testing.T) {
 	frame(true, false, false)
 	frame(false, false, false)
 	ops(0, 0, 2) // with nothing to wait for, it goes at once
+
+	// A page that goes does not wait for a card somewhere in it.
+	page := func(on bool) {
+		d.Begin(white)
+		d.Open(&microui.Widget{Kind: microui.WidgetGroup, ID: 1})
+		if on {
+			d.Open(&microui.Widget{Kind: microui.WidgetScroll, ID: 2})
+			d.Open(&microui.Widget{Kind: microui.WidgetView, ID: 3, View: leaving})
+			d.Text("card", 1, row(0), white)
+			d.Close()
+			d.Close()
+		}
+		d.Close()
+		commit(t, &d, m)
+	}
+	page(true)
+	page(false)
+	ops(0, 0, 3)
 }
 
 func TestClip(t *testing.T) {
