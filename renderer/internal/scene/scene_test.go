@@ -605,3 +605,20 @@ func BenchmarkScroll(b *testing.B) {
 		i++
 	}
 }
+
+// BenchmarkAppear is a screenful to which something is added at the end
+// every other frame, as a toast comes and goes.
+func BenchmarkAppear(b *testing.B) {
+	var d Differ
+	labels := benchLabels()
+	b.ReportAllocs()
+	i := 0
+	for b.Loop() {
+		benchFrame(&d, labels, 0)
+		if i%2 == 0 {
+			d.Text("Saved", 1, microui.Rect{X: 5, Y: 700, W: 100, H: 16}, white)
+		}
+		d.Commit()
+		i++
+	}
+}

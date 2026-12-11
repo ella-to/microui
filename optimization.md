@@ -16,6 +16,7 @@ that someone who has not seen the investigation can pick it up.
 | C3, step 2 | **NO** | New `Rows` for rows of differing heights would change the public API | |
 | C4 | **NO** | `Command` and `Commands()` are public; making them cheaper changes their types or field order | |
 | S1, step 2 | Done | `Scroll` 29.8 µs | 19.2 µs (−36%); `Idle` unchanged; batches byte-for-byte the same |
+| S1, step 1 | Done (start only) | `Appear` 16.1 µs | 10.9 µs (−32%); trimming the end would change which views match |
 
 ## Read this first
 

@@ -549,8 +549,20 @@ func (d *Differ) rematch() {
 		}
 		return k
 	}
+	// What has not changed at the start is matched as it is. The table would
+	// match it the same way: each node is the first unclaimed one with its key.
+	same := 0
+	for same < len(d.cur) && same < len(d.prev) {
+		n, o := &d.cur[same], &d.prev[same]
+		if n.kind != o.kind || n.id != o.id || n.parent != o.parent || n.kind == Text && n.text != o.text {
+			break
+		}
+		n.slot = o.slot
+		d.claimed[same] = true
+		same++
+	}
 	d.index(func(n *node) (matchKey, bool) { return prevKey(n, true), true })
-	for i := range d.cur {
+	for i := same; i < len(d.cur); i++ {
 		n := &d.cur[i]
 		n.slot = unmatched
 		if n.parent >= 0 && d.cur[n.parent].slot == unmatched {
