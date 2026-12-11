@@ -188,6 +188,9 @@ func (m *model) apply(b []byte) {
 				v.image = image{int32(i()), "", microui.Fit(u32())}
 				v.image.url = str()
 			}
+			if mask&propValue != 0 {
+				v.value = f32()
+			}
 		case opBackground:
 			m.bg = u32()
 		default:
@@ -299,7 +302,8 @@ func TestRandomFrames(t *testing.T) {
 					w.Radius = rng.IntN(2)
 					d.Image(&w)
 				case k == 7:
-					w.Kind = microui.WidgetTextbox + microui.WidgetKind(rng.IntN(2))
+					w.Kind = []microui.WidgetKind{microui.WidgetTextbox, microui.WidgetTextarea, microui.WidgetSlider, microui.WidgetDate}[rng.IntN(4)]
+					w.Value = float32(rng.IntN(3))
 					w.Focused = rng.IntN(2) == 0
 					w.Field.Hint = []string{"", "hint", "é"}[rng.IntN(3)]
 					w.Field.Keyboard = microui.Keyboard(rng.IntN(3))

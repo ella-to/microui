@@ -47,11 +47,12 @@ import java.util.regex.Pattern;
  */
 final class Host {
     static final int EV_ATTACH = 1, EV_VIEWPORT = 2, EV_ACTION = 3, EV_SCROLL = 4;
-    static final int EV_MOVE = 5, EV_DOWN = 6, EV_UP = 7, EV_FOCUS = 10, EV_GESTURE = 11;
+    static final int EV_MOVE = 5, EV_DOWN = 6, EV_UP = 7, EV_FOCUS = 10, EV_GESTURE = 11, EV_SLIDE = 14;
 
     static final int KIND_SCROLL = 3, KIND_BUTTON = 4;
     static final int KIND_BOX = 5, KIND_TEXT = 6, KIND_ICON = 7;
     static final int KIND_FIELD = 8, KIND_AREA = 9, KIND_VIEW = 10, KIND_IMAGE = 11;
+    static final int KIND_SLIDER = 12, KIND_DATE = 13;
 
     static final int LOADING = 1, DISABLED = 2, PLATFORM_LOOK = 4, CENTER = 8, RIGHT = 16;
     static final int FOCUSED = 32, INERT = 64, PRESSABLE = 128, LONG_PRESS = 256, CLIPPED = 512;

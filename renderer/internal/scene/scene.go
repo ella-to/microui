@@ -32,6 +32,8 @@ const (
 	Textarea
 	View // container with an appearance, gestures and animations
 	Image
+	Slider
+	Date
 )
 
 func (k Kind) container() bool { return k <= Scroll || k == View }
@@ -63,6 +65,7 @@ type node struct {
 	pose    pose
 	motion  motion
 	image   image
+	value   float32
 }
 
 type edges struct{ l, t, r, b int32 }
@@ -126,6 +129,7 @@ const (
 	propPose                // opacity scale degrees (floats), x y
 	propMotion              // enter|exit<<8|curve<<16|change<<24, milliseconds
 	propImage               // image id, fit, text (URL)
+	propValue               // float
 )
 
 // Bits of propState.
@@ -166,6 +170,9 @@ var kindProps = [...]uint32{
 
 	Textbox:  fieldProps,
 	Textarea: fieldProps,
+
+	Slider: propFrame | propFill | propState | propAccent | propValue,
+	Date:   propFrame | propText | propFont | propInk | propFill | propRadius | propState | propPad | propAccent,
 
 	Image: propFrame | propRadius | propHint | propImage,
 
@@ -318,6 +325,12 @@ func (d *Differ) Control(w *microui.Widget, font int32) {
 	set(w.Align&microui.OptAlignCenter != 0, StateAlignCenter)
 	set(w.Align&microui.OptAlignRight != 0, StateAlignRight)
 	set(w.Focused, StateFocused)
+	switch w.Kind {
+	case microui.WidgetSlider:
+		n = node{kind: Slider, id: w.ID, fill: n.fill, state: n.state, value: w.Value, accent: accent{w.Accent, w.Select}}
+	case microui.WidgetDate:
+		n.kind, n.accent = Date, accent{w.Accent, w.Select}
+	}
 	if w.Kind == microui.WidgetTextbox || w.Kind == microui.WidgetTextarea {
 		n.kind = Textbox
 		if w.Kind == microui.WidgetTextarea {
@@ -412,6 +425,13 @@ func (d *Differ) NoteScroll(slot int32, x, y int) {
 func (d *Differ) NoteEdit(slot int32, text string) {
 	if _, ok := d.Lookup(slot); ok {
 		d.prev[d.slots[slot]].text = text
+	}
+}
+
+// NoteSlide records that the user moved a slider, likewise.
+func (d *Differ) NoteSlide(slot int32, value float32) {
+	if _, ok := d.Lookup(slot); ok {
+		d.prev[d.slots[slot]].value = value
 	}
 }
 
@@ -713,6 +733,9 @@ func (d *Differ) update(old, n *node) {
 	if old.pose != n.pose {
 		m |= propPose
 	}
+	if old.value != n.value {
+		m |= propValue
+	}
 	if old.image != n.image {
 		m |= propImage
 	}
@@ -825,6 +848,9 @@ func (d *Differ) props(n *node, m uint32) {
 		d.word(uint32(n.image.id))
 		d.word(uint32(n.image.fit))
 		d.str(n.image.url)
+	}
+	if m&propValue != 0 {
+		d.float(n.value)
 	}
 }
 

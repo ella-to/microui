@@ -456,6 +456,25 @@ func (c *Context) SliderEx[T Number](value *T, low, high, step T, format string,
 	id := c.idFromPtr(unsafe.Pointer(value))
 	base := c.LayoutNext()
 
+	if c.Widgets.Has(WidgetSlider) {
+		at := 0.0
+		if hi > lo {
+			at = (min(max(v, lo), hi) - lo) / (hi - lo)
+		}
+		moved := c.widgetSlider(id, base, at, opt)
+		if moved != at {
+			if v = lo + moved*(hi-lo); st != 0 {
+				v = math.Round(v/st) * st
+			}
+			c.RequestFrame() // to put the thumb on the step it was near
+		}
+		if nv := fromFloat[T](min(max(v, lo), hi)); nv != last {
+			*value = nv
+			res |= ResChange
+		}
+		return res
+	}
+
 	// handle text input mode
 	if c.numberTextbox(&v, base, id) {
 		return res

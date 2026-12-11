@@ -5,9 +5,10 @@ globalThis.microuiHost = function () {
   "use strict";
 
   const VIEWPORT = 2, ACTION = 3, SCROLL = 4, MOVE = 5, DOWN = 6, UP = 7, SCROLLBAR = 8,
-    EDIT = 9, FOCUS = 10, GESTURE = 11, BACK = 12, URL_IS = 13;
+    EDIT = 9, FOCUS = 10, GESTURE = 11, BACK = 12, URL_IS = 13, SLIDE = 14;
   const GROUP = 1, CLIP = 2, SCROLLER = 3, BUTTON = 4, BOX = 5, TEXT = 6, ICON = 7,
-    FIELD = 8, AREA = 9, VIEW = 10, IMAGE = 11;
+    FIELD = 8, AREA = 9, VIEW = 10, IMAGE = 11,
+    SLIDER = 12, DATE = 13;
   const LOADING = 1, DISABLED = 2, PLATFORM = 4, CENTER = 8, RIGHT = 16, FOCUSED = 32,
     INERT = 64, PRESSABLE = 128, LONG_PRESS = 256, CLIPPED = 512, SELECTED = 1024, SWIPE_SHIFT = 16;
   const NO_CORRECT = 1 << 16, PASSWORD = 1 << 17, READ_ONLY = 1 << 18, SELECT_ON_FOCUS = 1 << 19;
@@ -43,6 +44,8 @@ globalThis.microuiHost = function () {
 .mui-b.busy::before { content: ""; flex: none; width: 1.1em; height: 1.1em; border-radius: 50%;
   border: 2px solid currentColor; border-right-color: transparent;
   animation: mui-spin .8s linear infinite; }
+.mui-r { margin: 0; touch-action: pan-y; accent-color: var(--accent); cursor: pointer; }
+.mui-f.themed[type=date] { color-scheme: inherit; }
 .mui-m { user-select: none; -webkit-user-drag: none; pointer-events: none; }
 .mui-p { cursor: pointer; }
 .mui-p:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
@@ -141,6 +144,23 @@ globalThis.microuiHost = function () {
         v.el.draggable = false;
         name += " mui-m";
         break;
+      case SLIDER:
+        v.el = document.createElement("input");
+        v.el.type = "range";
+        v.el.min = 0;
+        v.el.max = 1;
+        v.el.step = "any";
+        v.el.addEventListener("input", () => { if (v.slot >= 0) send(SLIDE, v.slot, +v.el.value); });
+        name += " mui-r";
+        break;
+      case DATE:
+        v.el = document.createElement("input");
+        v.el.type = "date";
+        v.el.addEventListener("change", () => {
+          if (v.slot >= 0 && v.el.value) send(EDIT, v.slot, 0, 0, 0, 0, 0, 0, v.el.value);
+        });
+        name += " mui-f";
+        break;
       case FIELD:
       case AREA: {
         const f = v.el = document.createElement(kind === FIELD ? "input" : "textarea");
@@ -206,7 +226,7 @@ globalThis.microuiHost = function () {
     return v;
   }
 
-  const isField = (v) => v.kind === FIELD || v.kind === AREA;
+  const isField = (v) => v.kind === FIELD || v.kind === AREA || v.kind === DATE;
 
   function setState(v, st) {
     const b = v.el, themed = !(st & PLATFORM);
@@ -259,7 +279,7 @@ globalThis.microuiHost = function () {
     if (f.value === str) return;
     const from = f.selectionStart, to = f.selectionEnd, dir = f.selectionDirection;
     f.value = str;
-    if (document.activeElement === f) f.setSelectionRange(from, to, dir);
+    if (document.activeElement === f && f.type !== "date") f.setSelectionRange(from, to, dir);
   }
 
   // The app's address is kept after the #, so that any web server will do.
@@ -386,7 +406,7 @@ globalThis.microuiHost = function () {
     let start = null, dragging = false, held = 0, swallow = false;
     // Whatever was pressed is in this view and not in something in it that
     // responds itself.
-    const mine = (ev) => ev.target.closest(".mui-b, .mui-f, .mui-p") === el || !ev.target.closest(".mui-b, .mui-f, .mui-p");
+    const mine = (ev) => ev.target.closest(".mui-b, .mui-f, .mui-p, .mui-r") === el || !ev.target.closest(".mui-b, .mui-f, .mui-p, .mui-r");
     const press = (ev) => {
       if (swallow) { swallow = false; return; }
       if (!(v.state & PRESSABLE) || v.slot < 0 || !mine(ev)) return;
@@ -401,7 +421,7 @@ globalThis.microuiHost = function () {
     el.addEventListener("contextmenu", (ev) => { if (v.state & LONG_PRESS) ev.preventDefault(); });
     el.addEventListener("pointerdown", (ev) => {
       swallow = false;
-      if (!ev.isPrimary || ev.button > 0 || ev.target.closest(".mui-f")) return;
+      if (!ev.isPrimary || ev.button > 0 || ev.target.closest(".mui-f, .mui-r")) return;
       start = { x: ev.clientX, y: ev.clientY, t: ev.timeStamp };
       if (v.state & LONG_PRESS) held = setTimeout(() => {
         start = null;
@@ -624,6 +644,8 @@ globalThis.microuiHost = function () {
         v.el.style.objectFit = ["cover", "contain", "fill"][fit];
         v.el.src = url || images[id];
       }
+      if (m & 524288) { const x = f32(); if (+v.el.value !== x) v.el.value = x; }
+      if (m & 128 && v.kind === SLIDER) v.el.disabled = !!(state & DISABLED);
       if (m & 128 && v.kind === GROUP) v.el.inert = !!(state & INERT);
       if (m & (128 | 8192) && v.kind === VIEW) setView(v, state);
       if (m & (8 | 64 | 128 | 2048)) {
@@ -631,7 +653,7 @@ globalThis.microuiHost = function () {
         if (v.kind === BUTTON) setState(v, state);
         else if (isField(v)) setField(v, state);
       }
-      if (m & 128 && isField(v)) {
+      if (m & 128 && isField(v) && v.kind !== DATE) {
         // Only when Go says so: it is not told again what it did not change.
         const active = document.activeElement === v.el;
         if (state & FOCUSED && !active) focusOn = v;
@@ -671,7 +693,7 @@ globalThis.microuiHost = function () {
     const pointer = (kind) => (ev) => {
       if (!ev.isPrimary || (kind !== MOVE && ev.button > 0)) return;
       // Native buttons and fields handle presses themselves.
-      if (kind === DOWN && ev.target.closest?.(".mui-b, .mui-f, .mui-p")) return;
+      if (kind === DOWN && ev.target.closest?.(".mui-b, .mui-f, .mui-p, .mui-r")) return;
       const o = root.getBoundingClientRect();
       send(kind, 0, ev.clientX - o.left, ev.clientY - o.top, ev.pointerType === "touch" ? 1 : 0);
     };

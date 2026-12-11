@@ -3,6 +3,7 @@ package microui
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 // labelledID finds the view a screen reader would call label.
@@ -279,5 +280,80 @@ func TestRefresh(t *testing.T) {
 	frame()
 	if w := widgetOfKind(c, WidgetView); w.View.Offset.Y == 0 || w.View.Swipe != 0 {
 		t.Fatalf("while busy it is %+v", w.View)
+	}
+}
+
+// tuning is what the sliders and dates of a test edit.
+type tuning struct {
+	volume float64
+	level  int
+	day    time.Time
+}
+
+func TestNativeSlider(t *testing.T) {
+	c := overlayCtx()
+	c.Widgets |= Widgets(WidgetSlider, WidgetDate)
+	x := &tuning{volume: 5, level: 3}
+	var ids [2]ID
+	var res [2]Result
+	frame := func() {
+		screen(c, func() {
+			c.LayoutRow([]int{-1}, 40)
+			res[0] = c.Slider(&x.volume, 0, 10)
+			ids[0] = c.LastID()
+			res[1] = c.Slider(&x.level, 1, 5)
+			ids[1] = c.LastID()
+		})
+	}
+	frame()
+	if w := widgetOfKind(c, WidgetSlider); w == nil || w.Value != 0.5 {
+		t.Fatalf("the slider is %+v", w)
+	}
+	c.InputSlide(ids[0], 0.75)
+	c.InputSlide(ids[1], 0.6) // between 3 and 4
+	frame()
+	if x.volume != 7.5 || x.level != 3 || !res[0].Changed() || res[1].Changed() || !c.FrameRequested() {
+		t.Fatalf("slid to %v and %v; results %v", x.volume, x.level, res)
+	}
+	frame()
+	if res[0] != 0 || x.volume != 7.5 {
+		t.Fatal("one slide changed it twice")
+	}
+	c.InputSlide(ids[1], 0.9)
+	frame()
+	if x.level != 5 {
+		t.Fatalf("slid to %d, want the nearest step", x.level)
+	}
+}
+
+func TestDatePicker(t *testing.T) {
+	c := overlayCtx()
+	c.Widgets |= Widgets(WidgetDate)
+	x := &tuning{day: time.Date(2026, 12, 10, 15, 4, 5, 0, time.UTC)}
+	var id ID
+	var res Result
+	frame := func() {
+		screen(c, func() {
+			res = c.DatePicker(&x.day)
+			id = c.LastID()
+		})
+	}
+	frame()
+	if w := widgetOfKind(c, WidgetDate); w == nil || w.Text != "2026-12-10" {
+		t.Fatalf("shows %+v", w)
+	}
+	c.InputEdit(id, "2027-02-28")
+	frame()
+	if want := time.Date(2027, 2, 28, 15, 4, 5, 0, time.UTC); !x.day.Equal(want) || !res.Changed() {
+		t.Fatalf("picked %v, want %v: the time of day stays", x.day, want)
+	}
+	for _, s := range []string{"nonsense", "2027-13-01", "2027-02-28"} {
+		c.InputEdit(id, s)
+		if frame(); res != 0 {
+			t.Errorf("picking %q changed the date to %v", s, x.day)
+		}
+	}
+	if n := testing.AllocsPerRun(50, frame); n != 0 {
+		t.Errorf("%v allocations per frame", n)
 	}
 }

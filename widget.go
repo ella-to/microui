@@ -1,5 +1,10 @@
 package microui
 
+import (
+	"time"
+	"unsafe"
+)
+
 // This file is the bridge to renderers that own real platform widgets
 // (UIButton, android.widget.Button, <button>, native scroll views...).
 //
@@ -32,6 +37,10 @@ const (
 	WidgetView
 	// WidgetImage is an Image.
 	WidgetImage
+	// WidgetSlider is a Slider.
+	WidgetSlider
+	// WidgetDate is a DatePicker; Text is the date, as in 2006-01-02.
+	WidgetDate
 )
 
 // WidgetSet is a set of widget kinds.
@@ -90,6 +99,9 @@ type Widget struct {
 	Accent  Color // caret
 	Select  Color // selection highlight
 
+	// WidgetSlider: where the thumb is, from 0 to 1
+	Value float32
+
 	// WidgetImage; Text describes it
 	Image *Image
 	Fit   Fit
@@ -131,6 +143,17 @@ func (c *Context) InputAction(id ID) { c.actions = append(c.actions, id) }
 // next frame.
 func (c *Context) InputEdit(id ID, text string) {
 	c.edits = append(c.edits, widgetEdit{id, text})
+}
+
+// InputSlide reports that the user moved the native slider id to value, from
+// 0 to 1.
+func (c *Context) InputSlide(id ID, value float32) {
+	c.slides = append(c.slides, widgetSlide{id, value})
+}
+
+type widgetSlide struct {
+	id    ID
+	value float32
 }
 
 // InputFocus reports that the native text field id gained or lost focus.
@@ -299,6 +322,70 @@ func (c *Context) widgetField(kind WidgetKind, buf *string, id ID, r Rect, f *Te
 		w.Border = st.Colors[ColorBorder]
 	}
 	c.pushWidget(CommandWidget, w)
+	return res
+}
+
+// pushStyled emits a native control, styled as fields are.
+func (c *Context) pushStyled(kind WidgetKind, id ID, r Rect, opt Option) *Widget {
+	st := c.Style
+	i := c.pushWidget(CommandWidget, Widget{
+		Kind: kind, ID: id, Rect: r, Font: st.Font, Look: st.Look, Disabled: opt.has(OptNoInteract),
+		Ink: st.Colors[ColorText], Fill: st.Colors[ColorBase], Hover: st.Colors[ColorBaseHover],
+		Press: st.Colors[ColorBaseFocus], Border: st.Colors[ColorBorder], Radius: st.Radius, Padding: st.Padding,
+		Accent: st.Colors[ColorButton], Select: st.Colors[ColorSelection],
+	})
+	return &c.widgets[i]
+}
+
+// widgetSlider emits a native slider, and returns where the user put it: v
+// unless it was moved.
+func (c *Context) widgetSlider(id ID, r Rect, v float64, opt Option) float64 {
+	for _, s := range c.slides {
+		if s.id == id && !opt.has(OptNoInteract) {
+			v = float64(s.value)
+		}
+	}
+	if checkClipRect(r, c.GetClipRect()) != clipAll {
+		c.pushStyled(WidgetSlider, id, r, opt).Value = float32(v)
+	}
+	return v
+}
+
+// DatePicker draws a field showing a date, which opens the platform's way of
+// picking another. The result is Changed when the user has. date must persist
+// across frames. Renderers without native widgets only show it.
+func (c *Context) DatePicker(date *time.Time) Result {
+	const layout = "2006-01-02"
+	id, r := c.idFromPtr(unsafe.Pointer(date)), c.LayoutNext()
+	var res Result
+	for _, e := range c.edits {
+		if t, err := time.ParseInLocation(layout, e.text, date.Location()); e.id == id && err == nil {
+			y, m, d := t.Date()
+			h, min, s := date.Clock()
+			if t = time.Date(y, m, d, h, min, s, date.Nanosecond(), date.Location()); !t.Equal(*date) {
+				*date = t
+				res = ResChange
+			}
+		}
+	}
+	if !c.Widgets.Has(WidgetDate) {
+		c.DrawControlFrame(id, r, ColorBase, 0)
+		c.DrawControlText(date.Format(layout), r, ColorText, 0)
+		return res
+	}
+	if checkClipRect(r, c.GetClipRect()) != clipAll {
+		// Formatting is not free, and dates seldom change.
+		day := int64(date.Year())*512 + int64(date.YearDay())
+		text, ok := c.dates[day]
+		if !ok {
+			if c.dates == nil || len(c.dates) > 256 {
+				c.dates = map[int64]string{}
+			}
+			text = date.Format(layout)
+			c.dates[day] = text
+		}
+		c.pushStyled(WidgetDate, id, r, 0).Text = text
+	}
 	return res
 }
 

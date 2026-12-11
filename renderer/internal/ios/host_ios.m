@@ -12,8 +12,8 @@ extern void muiGoEvent(int32_t kind, int32_t slot, float a, float b, float c, fl
 extern void muiGoEdit(int32_t slot, char *s, int n);
 extern void muiGoFrame(void);
 
-enum { EvViewport = 2, EvAction, EvScroll, EvMove, EvDown, EvUp, EvFocus = 10, EvGesture };
-enum { KindGroup = 1, KindClip, KindScroll, KindButton, KindBox, KindText, KindIcon, KindField, KindArea, KindView, KindImage };
+enum { EvViewport = 2, EvAction, EvScroll, EvMove, EvDown, EvUp, EvFocus = 10, EvGesture, EvSlide = 14 };
+enum { KindGroup = 1, KindClip, KindScroll, KindButton, KindBox, KindText, KindIcon, KindField, KindArea, KindView, KindImage, KindSlider, KindDate };
 enum { OpCreate = 1, OpRemove, OpMove, OpProps, OpBackground, OpForget, OpExit };
 enum {
   PropFrame = 1 << 0,
@@ -35,6 +35,7 @@ enum {
   PropPose = 1 << 16,
   PropMotion = 1 << 17,
   PropImage = 1 << 18,
+  PropValue = 1 << 19,
 };
 enum {
   StateLoading = 1 << 0,
@@ -886,6 +887,61 @@ static void keepingCaret(UIView<UITextInput> *v, void (^change)(void)) {
 - (void)submit { submitted(self); }
 @end
 
+@interface MUISlider : UISlider <MUIView>
+@end
+
+@implementation MUISlider
+@synthesize slot;
+- (instancetype)init {
+  if ((self = [super initWithFrame:CGRectZero]))
+    [self addTarget:self action:@selector(moved) forControlEvents:UIControlEventValueChanged];
+  return self;
+}
+- (void)moved {
+  if (self.slot >= 0) muiGoEvent(EvSlide, self.slot, self.value, 0, 0, 0, 0, 0);
+}
+@end
+
+// A date: UIKit's compact picker, which is as large as it likes, at the left of a field.
+@interface MUIDate : UIView <MUIEditable>
+@property(nonatomic) UIDatePicker *picker;
+@property(nonatomic) NSDateFormatter *format;
+@end
+
+@implementation MUIDate
+@synthesize slot, look;
+- (instancetype)init {
+  if ((self = [super initWithFrame:CGRectZero])) {
+    look = [MUIFieldStyle new];
+    self.format = [NSDateFormatter new];
+    self.format.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    self.format.dateFormat = @"yyyy-MM-dd";
+    self.picker = [UIDatePicker new];
+    self.picker.datePickerMode = UIDatePickerModeDate;
+    self.picker.preferredDatePickerStyle = UIDatePickerStyleCompact;
+    [self.picker addTarget:self action:@selector(picked) forControlEvents:UIControlEventValueChanged];
+    [self addSubview:self.picker];
+  }
+  return self;
+}
+- (void)picked { edited(self, [self.format stringFromDate:self.picker.date]); }
+- (void)show:(NSString *)text {
+  NSDate *d = [self.format dateFromString:text];
+  if (d) self.picker.date = d;
+}
+- (void)restyle {
+  self.picker.enabled = !(look.bits & StateDisabled);
+  self.picker.tintColor = look.themed ? look.caret : nil;
+  [look paint:self];
+  [self setNeedsLayout];
+}
+- (void)layoutSubviews {
+  [super layoutSubviews];
+  CGSize s = [self.picker sizeThatFits:self.bounds.size];
+  self.picker.frame = CGRectMake(look.themed ? MAX(look.pad - 4, 0) : 0, (self.bounds.size.height - s.height) / 2, s.width, s.height);
+}
+@end
+
 // reveal scrolls the field being edited out from under the keyboard.
 static void reveal(void) {
   UIView *v = editing;
@@ -929,6 +985,12 @@ static UIView<MUIView> *create(int slot, int kind) {
       break;
     case KindButton:
       v = [MUIButton new];
+      break;
+    case KindSlider:
+      v = [MUISlider new];
+      break;
+    case KindDate:
+      v = [MUIDate new];
       break;
     case KindImage:
       v = [MUIImage new];
@@ -981,6 +1043,7 @@ static void props(UIView<MUIView> *v, uint32_t m, Reader *r) {
   MUIScroll *scroll = [v isKindOfClass:MUIScroll.class] ? (MUIScroll *)v : nil;
   UIView<MUIEditable> *field = [v conformsToProtocol:@protocol(MUIEditable)] ? (UIView<MUIEditable> *)v : nil;
   MUIFieldStyle *look = field.look;
+  MUISlider *slider = [v isKindOfClass:MUISlider.class] ? (MUISlider *)v : nil;
   MUIImage *image = [v isKindOfClass:MUIImage.class] ? (MUIImage *)v : nil;
   MUIPane *pane = [v isKindOfClass:MUIPane.class] ? (MUIPane *)v : nil;
 
@@ -1030,6 +1093,7 @@ static void props(UIView<MUIView> *v, uint32_t m, Reader *r) {
     button.hover = look.hover = hover;
     button.press = look.press = press;
     button.line = look.line = line;
+    slider.maximumTrackTintColor = press;
     pane.fill = fill;
     pane.layer.borderColor = line.CGColor;
     pane.layer.borderWidth = CGColorGetAlpha(line.CGColor) > 0 ? 1 : 0;
@@ -1042,7 +1106,8 @@ static void props(UIView<MUIView> *v, uint32_t m, Reader *r) {
   if (m & PropState) {
     uint32_t b = u32(r);
     button.bits = look.bits = pane.bits = b;
-    if (!button && !field && !pane) { // a window
+    slider.enabled = !(b & StateDisabled);
+    if (!button && !field && !pane && !slider) { // a window
       v.userInteractionEnabled = !(b & StateInert);
       v.accessibilityElementsHidden = (b & StateInert) != 0;
     }
@@ -1073,7 +1138,7 @@ static void props(UIView<MUIView> *v, uint32_t m, Reader *r) {
     if (field.isFirstResponder) [field reloadInputViews];
   }
   if (m & PropAccent) {
-    look.caret = color(u32(r));
+    look.caret = slider.minimumTrackTintColor = color(u32(r));
     u32(r); // UIKit derives the selection's color from the caret's
   }
   if (m & PropShadow) pane.shadow = u32(r);
@@ -1106,6 +1171,10 @@ static void props(UIView<MUIView> *v, uint32_t m, Reader *r) {
       image.image = images[@(id)];
     }
   }
+  if (m & PropValue) {
+    float x = f32(r);
+    if (slider.value != x) slider.value = x;
+  }
 
   if (text && m & (PropFrame | PropClip)) [text place];
   if (icon) [icon place];
@@ -1116,7 +1185,7 @@ static void props(UIView<MUIView> *v, uint32_t m, Reader *r) {
     else [changed addObject:pane]; // animated, after the batch
   }
   if (field && m & ~(PropText)) [field restyle];
-  if (field && m & PropState) {
+  if (field && m & PropState && ![field isKindOfClass:MUIDate.class]) {
     // Only when Go says so: it is not told again what it did not change.
     BOOL want = (look.bits & StateFocused) != 0;
     if (want && !field.isFirstResponder) focusOn = field;

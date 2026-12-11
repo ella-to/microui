@@ -2,6 +2,7 @@ package to.ella.microui;
 
 import android.animation.ValueAnimator;
 import android.annotation.SuppressLint;
+import android.app.DatePickerDialog;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Canvas;
@@ -38,7 +39,9 @@ import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import java.nio.ByteBuffer;
+import java.util.Locale;
 
 /** The views that stand for scene nodes. */
 final class Views {
@@ -47,7 +50,7 @@ final class Views {
     private static final int CONTENT = 1 << 9, SCROLL = 1 << 10;
     private static final int PAD = 1 << 11, HINT = 1 << 12, TRAITS = 1 << 13, ACCENT = 1 << 14;
 
-    private static final int SHADOW = 1 << 15, POSE = 1 << 16, MOTION = 1 << 17, IMAGE = 1 << 18;
+    private static final int SHADOW = 1 << 15, POSE = 1 << 16, MOTION = 1 << 17, IMAGE = 1 << 18, VALUE = 1 << 19;
 
     private static final int NO_CORRECT = 1 << 16, PASSWORD = 1 << 17;
     private static final int READ_ONLY = 1 << 18, SELECT_ON_FOCUS = 1 << 19;
@@ -77,6 +80,12 @@ final class Views {
             case Host.KIND_FIELD:
             case Host.KIND_AREA:
                 n = new Field(c, kind == Host.KIND_AREA);
+                break;
+            case Host.KIND_SLIDER:
+                n = new Slider(c);
+                break;
+            case Host.KIND_DATE:
+                n = new DateField(c);
                 break;
             case Host.KIND_IMAGE:
                 n = new Picture(c);
@@ -1134,6 +1143,154 @@ final class Views {
                 g.setStroke(px(1), line);
             }
             return g;
+        }
+    }
+
+    /** A slider. */
+    static final class Slider extends SeekBar implements Node {
+        private static final int STEPS = 10000;
+        private int slot;
+
+        Slider(Context c) {
+            super(c);
+            setMax(STEPS);
+            setOnSeekBarChangeListener(
+                    new OnSeekBarChangeListener() {
+                        @Override
+                        public void onProgressChanged(SeekBar b, int at, boolean user) {
+                            if (user && slot > 0) {
+                                Host.nativeEvent(Host.EV_SLIDE, slot, at / (float) STEPS, 0, 0, 0, 0, 0);
+                            }
+                        }
+
+                        @Override
+                        public void onStartTrackingTouch(SeekBar b) {}
+
+                        @Override
+                        public void onStopTrackingTouch(SeekBar b) {}
+                    });
+        }
+
+        @Override
+        public void setSlot(int s) {
+            slot = s;
+        }
+
+        @Override
+        public void props(int mask, ByteBuffer ops) {
+            if ((mask & FRAME) != 0) {
+                ((Place) getLayoutParams()).read(ops);
+                place(this);
+            }
+            if ((mask & FILL) != 0) {
+                ops.getInt();
+                ops.getInt();
+                setProgressBackgroundTintList(ColorStateList.valueOf(ops.getInt()));
+                ops.getInt();
+            }
+            if ((mask & STATE) != 0) {
+                setEnabled((ops.getInt() & Host.DISABLED) == 0);
+            }
+            if ((mask & ACCENT) != 0) {
+                ColorStateList accent = ColorStateList.valueOf(ops.getInt());
+                ops.getInt();
+                setProgressTintList(accent);
+                setThumbTintList(accent);
+            }
+            if ((mask & VALUE) != 0) {
+                setProgress(Math.round(ops.getFloat() * STEPS));
+            }
+        }
+    }
+
+    /** A date, which opens a picker. */
+    static final class DateField extends Button implements Node {
+        private int slot, ink, fill, radius, state, pad;
+        private Host.Font font;
+        private String date = "";
+
+        DateField(Context c) {
+            super(c);
+            setAllCaps(false);
+            setMinWidth(0);
+            setMinimumWidth(0);
+            setStateListAnimator(null);
+            setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            setOnClickListener(v -> pick());
+        }
+
+        private void pick() {
+            if (slot <= 0) {
+                return;
+            }
+            int[] d = {2000, 1, 1};
+            String[] parts = date.split("-");
+            for (int i = 0; i < 3 && i < parts.length; i++) {
+                d[i] = Integer.parseInt(parts[i]);
+            }
+            new DatePickerDialog(
+                            getContext(),
+                            (p, y, m, day) -> {
+                                if (slot > 0) {
+                                    Host.nativeEdit(slot, String.format(Locale.ROOT, "%04d-%02d-%02d", y, m + 1, day));
+                                }
+                            },
+                            d[0], d[1] - 1, d[2])
+                    .show();
+        }
+
+        @Override
+        public void setSlot(int s) {
+            slot = s;
+        }
+
+        @Override
+        public void props(int mask, ByteBuffer ops) {
+            if ((mask & FRAME) != 0) {
+                ((Place) getLayoutParams()).read(ops);
+                place(this);
+            }
+            if ((mask & TEXT) != 0) {
+                date = Host.readText(ops);
+                setText(date);
+            }
+            if ((mask & FONT) != 0) {
+                font = Host.readFont(ops);
+                setTypeface(font.paint.getTypeface());
+                setTextSize(TypedValue.COMPLEX_UNIT_PX, font.paint.getTextSize());
+            }
+            if ((mask & INK) != 0) {
+                ink = ops.getInt();
+                setTextColor(ink);
+            }
+            if ((mask & FILL) != 0) {
+                fill = ops.getInt();
+                ops.getInt();
+                ops.getInt();
+                ops.getInt();
+            }
+            if ((mask & RADIUS) != 0) {
+                radius = ops.getInt();
+            }
+            if ((mask & STATE) != 0) {
+                state = ops.getInt();
+                setEnabled((state & Host.DISABLED) == 0);
+            }
+            if ((mask & PAD) != 0) {
+                pad = ops.getInt();
+                setPadding(px(pad), 0, px(pad), 0);
+            }
+            if ((mask & ACCENT) != 0) {
+                ops.getInt();
+                ops.getInt();
+            }
+            if ((mask & (FILL | RADIUS)) != 0) {
+                GradientDrawable g = new GradientDrawable();
+                g.setColor(fill);
+                g.setCornerRadius(px(radius));
+                setBackground(new RippleDrawable(ColorStateList.valueOf(0x22ffffff), g, null));
+                setPadding(px(pad), 0, px(pad), 0);
+            }
         }
     }
 

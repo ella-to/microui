@@ -148,6 +148,8 @@ type Context struct {
 	actions      []ID         // activated widgets, consumed by their controls
 	edits        []widgetEdit // text fields' new values
 	gestures     []viewGesture
+	slides       []widgetSlide
+	dates        map[int64]string // by day
 
 	overlays     []overlay // open ones
 	overlayCount int       // how many there have been this frame
@@ -266,6 +268,7 @@ func (c *Context) End() {
 	clear(c.edits) // let go of the text
 	c.edits = c.edits[:0]
 	c.gestures = c.gestures[:0]
+	c.slides = c.slides[:0]
 	c.mousePressed = 0
 	c.scrollDelta = Vec2{}
 	c.lastMousePos = c.mousePos

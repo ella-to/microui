@@ -85,6 +85,8 @@ const (
 	_ // for the web host's use
 	// URL: the address is now Text.
 	URL
+	// Slide: the slider in Slot moved to A, from 0 to 1.
+	Slide
 )
 
 // Event is something that happened on the platform, in layout units.

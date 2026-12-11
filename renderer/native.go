@@ -212,7 +212,8 @@ func (n *Native) DrawIcon(id microui.Icon, rect microui.Rect, color microui.Colo
 // Widgets implements NativeRenderer.
 func (n *Native) Widgets() microui.WidgetSet {
 	return microui.Widgets(microui.WidgetGroup, microui.WidgetClip, microui.WidgetScroll,
-		microui.WidgetButton, microui.WidgetTextbox, microui.WidgetTextarea, microui.WidgetView, microui.WidgetImage)
+		microui.WidgetButton, microui.WidgetTextbox, microui.WidgetTextarea, microui.WidgetView, microui.WidgetImage,
+		microui.WidgetSlider, microui.WidgetDate)
 }
 
 // DrawWidget implements NativeRenderer.
@@ -256,11 +257,12 @@ func (n *Native) Close() error { return nil }
 // nativeEvent is an input event bound to the control it concerns, or a frame
 // boundary (step) that must separate the events around it.
 type nativeEvent struct {
-	kind host.Kind // 0 is a step
-	id   microui.ID
-	slot int32 // the view that reported it
-	x, y int
-	text string
+	kind  host.Kind // 0 is a step
+	id    microui.ID
+	slot  int32 // the view that reported it
+	x, y  int
+	text  string
+	value float32
 }
 
 // Poll feeds pending input to ctx. microui sees input once per frame, so it
@@ -298,6 +300,12 @@ loop:
 				res |= microui.ResLongPress
 			}
 			ctx.InputGesture(e.id, res|microui.ResSwipe(microui.Swipe(e.x>>1)))
+			break loop
+		case host.Slide:
+			if id, _ := n.scene.Lookup(e.slot); id == e.id {
+				n.scene.NoteSlide(e.slot, e.value)
+			}
+			ctx.InputSlide(e.id, e.value)
 			break loop
 		case host.URL:
 			ctx.InputURL(e.text)
@@ -372,6 +380,17 @@ func (n *Native) event(e host.Event) {
 		}
 		n.tick() // respond within this display refresh, not the next
 		return
+	case host.Slide:
+		id, ok := n.scene.Lookup(e.Slot)
+		if !ok {
+			return
+		}
+		ev.id, ev.value = id, e.A
+		if i := len(n.queue) - 1; i >= 0 && n.queue[i].kind == host.Slide && n.queue[i].id == id {
+			n.queue[i] = ev // only where it is now matters
+		} else {
+			n.queue = append(n.queue, ev)
+		}
 	case host.URL:
 		ev.text = e.Text
 		n.queue = append(n.queue, ev, step)
