@@ -84,6 +84,9 @@ func (m *model) apply(b []byte) {
 			}
 			v := &view{parent: m.get(k >> 8)}
 			v.kind = Kind(k & 255)
+			if v.kind.hasExtra() {
+				v.x = &extra{}
+			}
 			v.slot = int32(slot)
 			v.parent.children = append(v.parent.children, v)
 			m.views[slot] = v
@@ -144,7 +147,7 @@ func (m *model) apply(b []byte) {
 				v.ink = col()
 			}
 			if mask&propFill != 0 {
-				v.fill = fill{col(), col(), col(), col()}
+				v.x.fill = fill{col(), col(), col(), col()}
 			}
 			if mask&propRadius != 0 {
 				v.radius = int32(i())
@@ -156,43 +159,43 @@ func (m *model) apply(b []byte) {
 				v.icon = int32(i())
 			}
 			if mask&propContent != 0 {
-				v.content = microui.Vec2{X: i(), Y: i()}
+				v.x.content = microui.Vec2{X: i(), Y: i()}
 			}
 			if mask&propScroll != 0 {
-				v.scroll = microui.Vec2{X: i(), Y: i()}
+				v.x.scroll = microui.Vec2{X: i(), Y: i()}
 			}
 			if mask&propPad != 0 {
-				v.pad = int32(i())
+				v.x.pad = int32(i())
 			}
 			if mask&propHint != 0 {
-				v.hint = str()
+				v.x.hint = str()
 			}
 			if mask&propTraits != 0 {
-				v.traits = u32()
+				v.x.traits = u32()
 			}
 			if mask&propAccent != 0 {
-				v.accent = accent{col(), col()}
+				v.x.accent = accent{col(), col()}
 			}
 			f32 := func() float32 { return math.Float32frombits(u32()) }
 			if mask&propShadow != 0 {
-				v.shadow = int32(i())
+				v.x.shadow = int32(i())
 			}
 			if mask&propPose != 0 {
-				v.pose = pose{fade: 1 - f32(), scale: f32(), turn: f32(), offset: microui.Vec2{X: i(), Y: i()}}
+				v.x.pose = pose{fade: 1 - f32(), scale: f32(), turn: f32(), offset: microui.Vec2{X: i(), Y: i()}}
 			}
 			if mask&propMotion != 0 {
 				w := u32()
-				v.motion = motion{microui.Effect(w), microui.Effect(w >> 8), microui.Curve(w >> 16), w>>24 != 0, int32(u32())}
+				v.x.motion = motion{microui.Effect(w), microui.Effect(w >> 8), microui.Curve(w >> 16), w>>24 != 0, int32(u32())}
 			}
 			if mask&propImage != 0 {
-				v.image = image{int32(i()), "", microui.Fit(u32())}
-				v.image.url = str()
+				v.x.image = image{int32(i()), "", microui.Fit(u32())}
+				v.x.image.url = str()
 			}
 			if mask&propValue != 0 {
-				v.value = f32()
+				v.x.value = f32()
 			}
 			if mask&propTouch != 0 {
-				v.touch = touch{int32(i()), int32(i()), int32(i())}
+				v.x.touch = touch{int32(i()), int32(i()), int32(i())}
 			}
 		case opBackground:
 			m.bg = u32()
@@ -205,8 +208,12 @@ func (m *model) apply(b []byte) {
 // describe prints a tree for comparison.
 func describe(n *node, depth int) string {
 	c := *n
-	c.slot, c.parent, c.id = 0, 0, 0
-	return fmt.Sprintf("%*s%+v\n", depth*2, "", c)
+	c.slot, c.parent, c.id, c.x = 0, 0, 0, nil
+	x := ""
+	if n.x != nil {
+		x = fmt.Sprintf(" %+v", *n.x)
+	}
+	return fmt.Sprintf("%*s%+v%s\n", depth*2, "", c, x)
 }
 
 func (m *model) String() string {
@@ -620,5 +627,25 @@ func BenchmarkAppear(b *testing.B) {
 		}
 		d.Commit()
 		i++
+	}
+}
+
+// BenchmarkViews is a screenful of 100 views, each with a line of text in it,
+// nothing changing.
+func BenchmarkViews(b *testing.B) {
+	var d Differ
+	labels := benchLabels()
+	b.ReportAllocs()
+	for b.Loop() {
+		d.Begin(white)
+		d.Open(&microui.Widget{Kind: microui.WidgetScroll, ID: 1, Rect: microui.Rect{W: 400, H: 800}})
+		for i := range 100 {
+			d.Open(&microui.Widget{Kind: microui.WidgetView, ID: microui.ID(i + 2), Rect: row(i),
+				View: microui.View{Fill: white, Radius: 8, Pressable: true, Motion: microui.Motion{Change: true}}})
+			d.Text(labels[i], 1, row(i), white)
+			d.Close()
+		}
+		d.Close()
+		d.Commit()
 	}
 }

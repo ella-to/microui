@@ -18,6 +18,7 @@ that someone who has not seen the investigation can pick it up.
 | S1, step 2 | Done | `Scroll` 29.8 µs | 19.2 µs (−36%); `Idle` unchanged; batches byte-for-byte the same |
 | S1, step 1 | Done (start only) | `Appear` 16.1 µs | 10.9 µs (−32%); trimming the end would change which views match |
 | S1, extra | Done | `Idle` 8.00 µs, `Scroll` 19.4 µs, `Appear` 10.8 µs | 6.75 µs (−16%), 17.8 µs (−8%), 9.48 µs (−12%): compare a whole node before field by field |
+| S1, step 3 | Done | `Idle` 6.75 µs, `Scroll` 17.8 µs, `Appear` 9.48 µs, `Views` 7.45 µs | 5.37 µs (−20%), 16.1 µs (−9%), 7.98 µs (−16%), 6.24 µs (−16%) |
 
 ## Read this first
 
