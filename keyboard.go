@@ -43,6 +43,14 @@ func (c *Context) TextScale() float64 {
 	return c.textScale
 }
 
+// InputDismiss reports that the user tapped where there is nothing, which puts
+// the on-screen keyboard away unless KeepKeyboard is set.
+func (c *Context) InputDismiss() {
+	if !c.KeepKeyboard {
+		c.focus = 0
+	}
+}
+
 // Visible returns the part of the surface that the keyboard leaves visible.
 func (c *Context) Visible() Rect {
 	v := c.viewport

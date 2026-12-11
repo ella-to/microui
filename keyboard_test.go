@@ -171,3 +171,17 @@ func TestMeasureText(t *testing.T) {
 		}
 	}
 }
+
+func TestTappingElsewhere(t *testing.T) {
+	for _, keep := range []bool{false, true} {
+		x := newNativeForm(TextField{})
+		x.c.KeepKeyboard = keep
+		x.c.InputFocus(x.ids[0], true)
+		x.frame()
+		x.c.InputDismiss()
+		x.frame()
+		if got := len(x.focused()) == 1; got != keep {
+			t.Errorf("with KeepKeyboard %v, the field keeps the keyboard: %v", keep, got)
+		}
+	}
+}

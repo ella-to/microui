@@ -88,6 +88,10 @@ type Context struct {
 	// shrink to stay clear of it.
 	KeyboardOver bool
 
+	// KeepKeyboard leaves the on-screen keyboard up when the user taps where
+	// there is nothing, as suits a chat. Dragging it away still works.
+	KeepKeyboard bool
+
 	// SetURL shows path as a browser's address, delta screens further on (or
 	// back, if negative) in its history; nil if there is no browser.
 	// renderer.Connect sets it.
