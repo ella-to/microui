@@ -220,12 +220,16 @@ func (c *Context) takeAction(id ID) bool {
 	return false
 }
 
-// pushWidget appends w and the command carrying it, returning w's index.
-func (c *Context) pushWidget(typ CommandType, w Widget) int {
-	c.widgets = append(c.widgets, w)
+// pushWidget appends a widget, and the command carrying it, and returns it
+// for the caller to fill in. Widgets are large, so it is filled where it is
+// rather than copied there. The pointer is good until the next widget.
+func (c *Context) pushWidget(typ CommandType, kind WidgetKind, id ID, r Rect) *Widget {
+	c.widgets = append(c.widgets, Widget{})
 	i := len(c.widgets) - 1
-	c.pushCommand(Command{Type: typ, Rect: w.Rect, jump: int32(i)})
-	return i
+	c.pushCommand(Command{Type: typ, Rect: r, jump: int32(i)})
+	w := &c.widgets[i]
+	w.Kind, w.ID, w.Rect = kind, id, r
+	return w
 }
 
 // nativeScroll reports whether containers are realized by the renderer.
@@ -244,27 +248,22 @@ func (c *Context) widgetButton(id ID, label string, icon Icon, r Rect, opt Optio
 		return res | c.iconButton(id, label, icon, r, opt)
 	}
 	st := c.Style
-	w := Widget{
-		Kind:     WidgetButton,
-		ID:       id,
-		Rect:     r,
-		Text:     label,
-		Font:     st.Font,
-		Look:     st.Look,
-		Align:    opt & (OptAlignCenter | OptAlignRight),
-		Loading:  opt.has(OptLoading),
-		Disabled: opt.has(OptNoInteract),
-		Ink:      st.Colors[ColorText],
-		Radius:   st.Radius,
-		Padding:  st.Padding,
-	}
+	w := c.pushWidget(CommandWidget, WidgetButton, id, r)
+	w.Text = label
+	w.Font = st.Font
+	w.Look = st.Look
+	w.Align = opt & (OptAlignCenter | OptAlignRight)
+	w.Loading = opt.has(OptLoading)
+	w.Disabled = opt.has(OptNoInteract)
+	w.Ink = st.Colors[ColorText]
+	w.Radius = st.Radius
+	w.Padding = st.Padding
 	if !opt.has(OptNoFrame) {
 		w.Fill = st.Colors[ColorButton]
 		w.Hover = st.Colors[ColorButtonHover]
 		w.Press = st.Colors[ColorButtonFocus]
 		w.Border = st.Colors[ColorBorder]
 	}
-	c.pushWidget(CommandWidget, w)
 	return res
 }
 
@@ -302,42 +301,36 @@ func (c *Context) widgetField(kind WidgetKind, buf *string, id ID, r Rect, f *Te
 		return res // but a focused field stays, to go on being typed in
 	}
 	st := c.Style
-	w := Widget{
-		Kind:     kind,
-		ID:       id,
-		Rect:     r,
-		Text:     *buf,
-		Font:     st.Font,
-		Look:     st.Look,
-		Align:    f.Opt & (OptAlignCenter | OptAlignRight),
-		Disabled: inert,
-		Ink:      st.Colors[ColorText],
-		Radius:   st.Radius,
-		Padding:  st.Padding,
-		Field:    *f,
-		Accent:   st.Colors[ColorButtonHover],
-		Select:   st.Colors[ColorSelection],
-	}
+	w := c.pushWidget(CommandWidget, kind, id, r)
+	w.Text = *buf
+	w.Font = st.Font
+	w.Look = st.Look
+	w.Align = f.Opt & (OptAlignCenter | OptAlignRight)
+	w.Disabled = inert
+	w.Ink = st.Colors[ColorText]
+	w.Radius = st.Radius
+	w.Padding = st.Padding
+	w.Field = *f
+	w.Accent = st.Colors[ColorButtonHover]
+	w.Select = st.Colors[ColorSelection]
 	if !f.Opt.has(OptNoFrame) {
 		w.Fill = st.Colors[ColorBase]
 		w.Hover = st.Colors[ColorBaseHover]
 		w.Press = st.Colors[ColorBaseFocus]
 		w.Border = st.Colors[ColorBorder]
 	}
-	c.pushWidget(CommandWidget, w)
 	return res
 }
 
 // pushStyled emits a native control, styled as fields are.
 func (c *Context) pushStyled(kind WidgetKind, id ID, r Rect, opt Option) *Widget {
 	st := c.Style
-	i := c.pushWidget(CommandWidget, Widget{
-		Kind: kind, ID: id, Rect: r, Font: st.Font, Look: st.Look, Disabled: opt.has(OptNoInteract),
-		Ink: st.Colors[ColorText], Fill: st.Colors[ColorBase], Hover: st.Colors[ColorBaseHover],
-		Press: st.Colors[ColorBaseFocus], Border: st.Colors[ColorBorder], Radius: st.Radius, Padding: st.Padding,
-		Accent: st.Colors[ColorButton], Select: st.Colors[ColorSelection],
-	})
-	return &c.widgets[i]
+	w := c.pushWidget(CommandWidget, kind, id, r)
+	w.Font, w.Look, w.Disabled = st.Font, st.Look, opt.has(OptNoInteract)
+	w.Ink, w.Fill, w.Hover = st.Colors[ColorText], st.Colors[ColorBase], st.Colors[ColorBaseHover]
+	w.Press, w.Border, w.Radius, w.Padding = st.Colors[ColorBaseFocus], st.Colors[ColorBorder], st.Radius, st.Padding
+	w.Accent, w.Select = st.Colors[ColorButton], st.Colors[ColorSelection]
+	return w
 }
 
 // widgetSlider emits a native slider, and returns where the user put it: v
@@ -399,7 +392,7 @@ func (c *Context) beginWidgetRoot(id ID, rect Rect) {
 	c.mousePos = c.mousePos.Sub(c.widgetShift)
 	c.widgetShift = Vec2{}
 	c.widgetView = unclippedRect
-	c.pushWidget(CommandWidgetBegin, Widget{Kind: WidgetGroup, ID: id, Rect: rect})
+	c.pushWidget(CommandWidgetBegin, WidgetGroup, id, rect)
 }
 
 // beginWidgetBody opens a container's body and pushes its clip rectangle.
@@ -413,12 +406,14 @@ func (c *Context) beginWidgetBody(cnt *Container, id ID, opt Option) {
 	body := cnt.Body
 	c.widgetScopes = append(c.widgetScopes, widgetScope{c.mousePos, c.widgetShift, c.widgetView})
 	if opt.has(OptNoScroll) {
-		cnt.widget = c.pushWidget(CommandWidgetBegin, Widget{Kind: WidgetClip, ID: id, Rect: body})
+		c.pushWidget(CommandWidgetBegin, WidgetClip, id, body)
+		cnt.widget = len(c.widgets) - 1
 		c.widgetView = c.widgetView.Intersect(body)
 		c.PushClipRect(body)
 		return
 	}
-	cnt.widget = c.pushWidget(CommandWidgetBegin, Widget{Kind: WidgetScroll, ID: id, Rect: body})
+	c.pushWidget(CommandWidgetBegin, WidgetScroll, id, body)
+	cnt.widget = len(c.widgets) - 1
 	off := cnt.Scroll
 	shift := func(r Rect) Rect { r.X += off.X; r.Y += off.Y; return r }
 	c.mousePos = c.mousePos.Add(off)

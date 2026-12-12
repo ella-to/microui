@@ -16,12 +16,15 @@ const back = 12
 var hostJS string
 
 type webHost struct {
-	js      js.Value // the object host.js's start returned
-	buf     js.Value // Uint8Array that batches are copied through
-	bufLen  int
-	handler host.Handler
-	onFrame js.Func
-	onEvent js.Func
+	js js.Value // the object host.js's start returned
+	// Its functions called every frame, got once: calling a function is
+	// quicker than calling a method by name. They do not use this.
+	textWidth, apply js.Value
+	buf              js.Value // Uint8Array that batches are copied through
+	bufLen           int
+	handler          host.Handler
+	onFrame          js.Func
+	onEvent          js.Func
 
 	mu      sync.Mutex
 	pending bool // a frame is requested
@@ -46,7 +49,8 @@ func New() (host.Host, error) {
 	if !start.Truthy() {
 		return nil, errors.New("renderer: the page's Content-Security-Policy blocked host.js; load it with a <script> tag")
 	}
-	return &webHost{js: start.Invoke(), stop: make(chan struct{})}, nil
+	h := start.Invoke()
+	return &webHost{js: h, textWidth: h.Get("textWidth"), apply: h.Get("apply"), stop: make(chan struct{})}, nil
 }
 
 func (w *webHost) DefineFont(id int32, f host.Font) float64 {
@@ -60,7 +64,7 @@ func (w *webHost) RegisterFont(family string, data []byte) {
 }
 
 func (w *webHost) TextWidth(font int32, s string) float64 {
-	return w.js.Call("textWidth", font, s).Float()
+	return w.textWidth.Invoke(font, s).Float()
 }
 
 func (w *webHost) Apply(ops []byte) {
@@ -69,7 +73,7 @@ func (w *webHost) Apply(ops []byte) {
 		w.buf = js.Global().Get("Uint8Array").New(w.bufLen)
 	}
 	js.CopyBytesToJS(w.buf, ops)
-	w.js.Call("apply", w.buf, len(ops))
+	w.apply.Invoke(w.buf, len(ops))
 }
 
 func (w *webHost) DefineImage(id int32, data []byte) {

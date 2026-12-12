@@ -2,6 +2,7 @@ package microui
 
 import (
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -124,5 +125,42 @@ func BenchmarkFrameFocusedTextbox(b *testing.B) {
 		frame()
 		for range c.Commands() {
 		}
+	}
+}
+
+// BenchmarkTextLong is a paragraph of 2000 words, nearly all of it scrolled
+// out of sight, measured the way renderer.Native measures: a map lookup per
+// word.
+func BenchmarkTextLong(b *testing.B) {
+	c := layoutCtx()
+	type key struct {
+		font int32
+		s    string
+	}
+	widths := map[key]int{}
+	c.TextWidth = func(_ Font, s string) int {
+		k := key{1, s}
+		if w, ok := widths[k]; ok {
+			return w
+		}
+		widths[k] = 10 * len(s)
+		return 10 * len(s)
+	}
+	var sb strings.Builder
+	for i := range 2000 {
+		sb.WriteString("word" + strconv.Itoa(i%50))
+		if i%12 == 11 {
+			sb.WriteByte('\n')
+		} else {
+			sb.WriteByte(' ')
+		}
+	}
+	text := sb.String()
+	b.ReportAllocs()
+	for b.Loop() {
+		screen(c, func() {
+			c.LayoutRow([]int{-1}, -1)
+			c.Text(text)
+		})
 	}
 }

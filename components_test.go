@@ -362,3 +362,125 @@ func TestDatePicker(t *testing.T) {
 		t.Errorf("%v allocations per frame", n)
 	}
 }
+
+// BenchmarkListRowsOffscreen is a list of 1000 rows drawn without Rows, so
+// nearly all of them are out of sight.
+func BenchmarkListRowsOffscreen(b *testing.B) {
+	c := viewCtx()
+	b.ReportAllocs()
+	for b.Loop() {
+		screen(c, func() {
+			c.LayoutRow([]int{-1}, 40)
+			for i := range 1000 {
+				c.PushID(i)
+				c.ListRow("Row", "detail", 0, true)
+				c.PopID()
+			}
+		})
+	}
+}
+
+// BenchmarkChoicesOffscreen is 300 switches, checkboxes and radio buttons,
+// nearly all of them out of sight.
+func BenchmarkChoicesOffscreen(b *testing.B) {
+	c := viewCtx()
+	var on [300]bool
+	choice := 0
+	b.ReportAllocs()
+	for b.Loop() {
+		screen(c, func() {
+			c.LayoutRow([]int{-1}, 40)
+			for i := range 100 {
+				c.Switch("Switch", &on[i])
+				c.Checkbox("Box", &on[100+i])
+				c.PushID(i)
+				c.Radio("Radio", &choice, i)
+				c.PopID()
+			}
+		})
+	}
+}
+
+// TestOffscreenStillResponds presses controls in the frame they are out of
+// sight, as when a tap arrives just as they scroll away.
+func TestOffscreenStillResponds(t *testing.T) {
+	c := viewCtx()
+	var on, box bool
+	choice := 0
+	ids := map[string]ID{}
+	ui := func(gap int) func() {
+		return func() {
+			c.LayoutRow([]int{-1}, gap)
+			c.LayoutNext()
+			c.LayoutRow([]int{-1}, 40)
+			c.Switch("Switch", &on)
+			ids["switch"] = c.LastID()
+			c.Checkbox("Box", &box)
+			ids["box"] = c.LastID()
+			c.Radio("One", &choice, 1)
+			ids["radio"] = c.LastID()
+			if c.ListRow("Row", "", 0, false).Submitted() {
+				ids["pressed"] = 1
+			}
+			ids["row"] = c.LastID()
+		}
+	}
+	screen(c, ui(0))
+	screen(c, ui(0)) // IDs settle after the first frame
+	for _, name := range []string{"switch", "box", "radio", "row"} {
+		c.InputAction(ids[name])
+	}
+	screen(c, ui(5000)) // all far below the screen now
+	if !on || !box || choice != 1 || ids["pressed"] != 1 {
+		t.Fatalf("pressed out of sight: switch %v, checkbox %v, radio %d, row %v", on, box, choice, ids["pressed"] == 1)
+	}
+	if w := widgetOfKind(c, WidgetView); w != nil {
+		t.Fatalf("a view out of sight was drawn: %+v", w.Rect)
+	}
+}
+
+// BenchmarkVisibleControls is a screenful of native controls in sight.
+func BenchmarkVisibleControls(b *testing.B) {
+	c := viewCtx()
+	c.Widgets |= Widgets(WidgetTextbox, WidgetSlider)
+	c.InputViewport(400, 2000, Insets{})
+	var on [10]bool
+	var text [5]string
+	var level [5]float64
+	b.ReportAllocs()
+	for b.Loop() {
+		screen(c, func() {
+			c.LayoutRow([]int{-1}, 40)
+			for i := range 10 {
+				c.PushID(i)
+				c.ListRow("Row", "detail", IconStar, true)
+				c.Button("Open")
+				c.Switch("Switch", &on[i])
+				c.PopID()
+			}
+			for i := range 5 {
+				c.Textbox(&text[i])
+				c.Slider(&level[i], 0, 1)
+			}
+		})
+	}
+}
+
+// BenchmarkScrollNewRows scrolls a list by a row a frame, so that a row never
+// seen before appears in every frame, as when flinging through a long list.
+func BenchmarkScrollNewRows(b *testing.B) {
+	c := viewCtx()
+	frame := 0
+	b.ReportAllocs()
+	for b.Loop() {
+		screen(c, func() {
+			c.GetCurrentContainer().Scroll.Y = frame * 50 % 4_000_000
+			for i := range c.Rows(100_000, 40) {
+				c.PushID(i)
+				c.ListRow("Row", "", 0, true)
+				c.PopID()
+			}
+		})
+		frame++
+	}
+}

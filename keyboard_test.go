@@ -3,6 +3,7 @@ package microui
 import (
 	"fmt"
 	"math/rand/v2"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -182,6 +183,22 @@ func TestTappingElsewhere(t *testing.T) {
 		x.frame()
 		if got := len(x.focused()) == 1; got != keep {
 			t.Errorf("with KeepKeyboard %v, the field keeps the keyboard: %v", keep, got)
+		}
+	}
+}
+
+// BenchmarkMeasureText measures 1000 messages that have all been measured
+// before, as a chat does on every frame.
+func BenchmarkMeasureText(b *testing.B) {
+	c := layoutCtx()
+	msgs := make([]string, 1000)
+	for i := range msgs {
+		msgs[i] = strings.Repeat("An immediate-mode UI library for Go. ", 1+i%4) + strconv.Itoa(i)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		for _, m := range msgs {
+			c.MeasureText(m, 300)
 		}
 	}
 }

@@ -11,6 +11,7 @@ package scene
 
 import (
 	"encoding/binary"
+	"hash/maphash"
 	"math"
 	"slices"
 
@@ -46,15 +47,21 @@ type node struct {
 	slot   int32 // the native view, once matched or created
 	id     microui.ID
 
-	rect    microui.Rect // relative to the parent
-	clip    edges        // how much of each edge is cut off
-	text    string
-	font    int32
-	ink     microui.Color
+	rect   microui.Rect // relative to the parent
+	clip   edges        // how much of each edge is cut off
+	text   string
+	font   int32
+	ink    microui.Color
+	radius int32
+	state  uint32
+	icon   int32
+	x      *extra // what only some kinds have (see hasExtra), or nil
+}
+
+// extra is what only some kinds of node have. Kept apart, it leaves the
+// usual node, of text, small.
+type extra struct {
 	fill    fill
-	radius  int32
-	state   uint32
-	icon    int32
 	content microui.Vec2
 	scroll  microui.Vec2
 	pad     int32
@@ -67,6 +74,42 @@ type node struct {
 	image   image
 	value   float32
 	touch   touch
+}
+
+// hasExtra reports whether nodes of kind k have an extra.
+func (k Kind) hasExtra() bool {
+	return kindProps[k]&^(propFrame|propClip|propText|propFont|propInk|propRadius|propState|propIcon) != 0
+}
+
+// sameNode reports whether a and b, of the same kind, look the same.
+func sameNode(a, b *node) bool {
+	if a.x == nil {
+		return *a == *b
+	}
+	if *a.x != *b.x {
+		return false
+	}
+	c := *a
+	c.x = b.x
+	return c == *b
+}
+
+// extras holds a frame's extras in blocks that do not move, so that nodes
+// can point at them.
+type extras struct {
+	blocks []*[64]extra
+	n      int
+}
+
+// alloc returns an empty extra.
+func (e *extras) alloc() *extra {
+	if e.n == len(e.blocks)*64 {
+		e.blocks = append(e.blocks, new([64]extra))
+	}
+	x := &e.blocks[e.n/64][e.n%64]
+	*x = extra{}
+	e.n++
+	return x
 }
 
 type edges struct{ l, t, r, b int32 }
@@ -191,10 +234,11 @@ const fieldProps = propFrame | propText | propFont | propInk | propFill | propRa
 // Differ accumulates a frame and diffs it against the previous one. The zero
 // value is ready to use.
 type Differ struct {
-	prev, cur []node
-	bg        microui.Color
-	prevBG    microui.Color
-	hasBG     bool // prevBG is what the native side shows
+	prev, cur   []node
+	prevX, curX extras // what their nodes' x point at
+	bg          microui.Color
+	prevBG      microui.Color
+	hasBG       bool // prevBG is what the native side shows
 
 	// builder state
 	open    []int32 // indices of the open containers
@@ -209,7 +253,7 @@ type Differ struct {
 	out []byte
 
 	// scratch for rematch
-	byKey   map[matchKey]int32
+	byKey   keyTable
 	chain   []int32 // next prev node with the same key, or -1
 	claimed []bool
 	linger  []int32 // how long what is gone stays on screen
@@ -221,6 +265,7 @@ type Differ struct {
 // Begin starts a frame on a surface of color bg.
 func (d *Differ) Begin(bg microui.Color) {
 	d.cur = d.cur[:0]
+	d.curX.n = 0
 	d.open = d.open[:0]
 	d.origin = d.origin[:0]
 	d.clipped = false
@@ -255,13 +300,16 @@ func (d *Differ) Open(w *microui.Widget) {
 		k = View
 	}
 	n := node{kind: k, id: w.ID}
+	if k.hasExtra() {
+		n.x = d.curX.alloc()
+	}
 	switch k {
 	case Group:
 		if w.Inert {
 			n.state = StateInert
 		}
 	case Scroll:
-		n.content, n.scroll = w.Content, w.Scroll
+		n.x.content, n.x.scroll = w.Content, w.Scroll
 	case View:
 		n.setView(&w.View)
 		if w.Inert {
@@ -276,11 +324,11 @@ func (d *Differ) Open(w *microui.Widget) {
 
 // setView sets n's properties to those of v.
 func (n *node) setView(v *microui.View) {
-	n.fill = fill{rest: v.Fill, border: v.Border}
+	n.x.fill = fill{rest: v.Fill, border: v.Border}
 	n.radius = int32(v.Radius)
-	n.hint = v.Label
-	n.traits = uint32(v.Role)
-	n.shadow = int32(v.Shadow)
+	n.x.hint = v.Label
+	n.x.traits = uint32(v.Role)
+	n.x.shadow = int32(v.Shadow)
 	set := func(on bool, bit uint32) {
 		if on {
 			n.state |= bit
@@ -293,11 +341,11 @@ func (n *node) setView(v *microui.View) {
 	set(v.Selected, StateSelected)
 	set(v.Drag != microui.DragNone, StateDrag)
 	n.state |= uint32(v.Swipe) << StateSwipeShift
-	n.touch = touch{int32(v.Reveal[0]), int32(v.Reveal[1]), int32(v.DragHandle)}
+	n.x.touch = touch{int32(v.Reveal[0]), int32(v.Reveal[1]), int32(v.DragHandle)}
 
-	n.pose = pose{fade: v.Fade, scale: v.Scale, turn: v.Turn, offset: v.Offset}
+	n.x.pose = pose{fade: v.Fade, scale: v.Scale, turn: v.Turn, offset: v.Offset}
 	if v.Scale == 0 {
-		n.pose.scale = 1
+		n.x.pose.scale = 1
 	}
 	m := &v.Motion
 	if m.Enter != 0 || m.Exit != 0 || m.Change {
@@ -305,7 +353,7 @@ func (n *node) setView(v *microui.View) {
 		if d <= 0 {
 			d = microui.DefaultDuration
 		}
-		n.motion = motion{m.Enter, m.Exit, m.Curve, m.Change, int32(d.Milliseconds())}
+		n.x.motion = motion{m.Enter, m.Exit, m.Curve, m.Change, int32(d.Milliseconds())}
 	}
 }
 
@@ -318,10 +366,9 @@ func (d *Differ) Close() {
 
 // Control adds a button or text field.
 func (d *Differ) Control(w *microui.Widget, font int32) {
-	n := node{
-		kind: Button, id: w.ID, text: w.Text, font: font, ink: w.Ink, radius: int32(w.Radius), pad: int32(w.Padding),
-		fill: fill{w.Fill, w.Hover, w.Press, w.Border},
-	}
+	x := d.curX.alloc()
+	x.pad, x.fill = int32(w.Padding), fill{w.Fill, w.Hover, w.Press, w.Border}
+	n := node{kind: Button, id: w.ID, text: w.Text, font: font, ink: w.Ink, radius: int32(w.Radius), x: x}
 	set := func(on bool, bit uint32) {
 		if on {
 			n.state |= bit
@@ -335,9 +382,10 @@ func (d *Differ) Control(w *microui.Widget, font int32) {
 	set(w.Focused, StateFocused)
 	switch w.Kind {
 	case microui.WidgetSlider:
-		n = node{kind: Slider, id: w.ID, fill: n.fill, state: n.state, value: w.Value, accent: accent{w.Accent, w.Select}}
+		*x = extra{fill: x.fill, value: w.Value, accent: accent{w.Accent, w.Select}}
+		n = node{kind: Slider, id: w.ID, state: n.state, x: x}
 	case microui.WidgetDate:
-		n.kind, n.accent = Date, accent{w.Accent, w.Select}
+		n.kind, n.x.accent = Date, accent{w.Accent, w.Select}
 	}
 	if w.Kind == microui.WidgetTextbox || w.Kind == microui.WidgetTextarea {
 		n.kind = Textbox
@@ -345,12 +393,12 @@ func (d *Differ) Control(w *microui.Widget, font int32) {
 			n.kind = Textarea
 		}
 		f := &w.Field
-		n.hint = f.Hint
-		n.accent = accent{w.Accent, w.Select}
-		n.traits = uint32(f.Keyboard)&15 | uint32(f.Return)&15<<4 | uint32(f.Caps)&15<<8 | uint32(f.Autofill)&15<<12
+		n.x.hint = f.Hint
+		n.x.accent = accent{w.Accent, w.Select}
+		n.x.traits = uint32(f.Keyboard)&15 | uint32(f.Return)&15<<4 | uint32(f.Caps)&15<<8 | uint32(f.Autofill)&15<<12
 		trait := func(on bool, bit uint32) {
 			if on {
-				n.traits |= bit
+				n.x.traits |= bit
 			}
 		}
 		trait(f.NoCorrect, TraitNoCorrect)
@@ -367,7 +415,9 @@ func (d *Differ) Image(w *microui.Widget) {
 	if u := w.Image.URL(); u != "" {
 		m = image{url: u, fit: w.Fit}
 	}
-	d.add(node{kind: Image, id: w.ID, radius: int32(w.Radius), hint: w.Text, image: m}, w.Rect)
+	x := d.curX.alloc()
+	x.hint, x.image = w.Text, m
+	d.add(node{kind: Image, id: w.ID, radius: int32(w.Radius), x: x}, w.Rect)
 }
 
 // Box adds a filled rectangle.
@@ -425,7 +475,7 @@ func (d *Differ) Lookup(slot int32) (microui.ID, bool) {
 // does not mistake the offset for one the program has yet to apply.
 func (d *Differ) NoteScroll(slot int32, x, y int) {
 	if _, ok := d.Lookup(slot); ok {
-		d.prev[d.slots[slot]].scroll = microui.Vec2{X: x, Y: y}
+		d.prev[d.slots[slot]].x.scroll = microui.Vec2{X: x, Y: y}
 	}
 }
 
@@ -439,7 +489,7 @@ func (d *Differ) NoteEdit(slot int32, text string) {
 // NoteSlide records that the user moved a slider, likewise.
 func (d *Differ) NoteSlide(slot int32, value float32) {
 	if _, ok := d.Lookup(slot); ok {
-		d.prev[d.slots[slot]].value = value
+		d.prev[d.slots[slot]].x.value = value
 	}
 }
 
@@ -489,6 +539,7 @@ func (d *Differ) Commit() []byte {
 		d.rematch()
 	}
 	d.prev, d.cur = d.cur, d.prev
+	d.prevX, d.curX = d.curX, d.prevX
 	for i := range d.prev {
 		d.slots[d.prev[i].slot] = int32(i)
 	}
@@ -529,9 +580,6 @@ type matchKey struct {
 
 // rematch diffs frames whose structure differs.
 func (d *Differ) rematch() {
-	if d.byKey == nil {
-		d.byKey = make(map[matchKey]int32)
-	}
 	d.claimed = append(d.claimed[:0], make([]bool, len(d.prev))...)
 
 	// Pass 1: controls and containers match by identity, text by content. A
@@ -551,8 +599,20 @@ func (d *Differ) rematch() {
 		}
 		return k
 	}
+	// What has not changed at the start is matched as it is. The table would
+	// match it the same way: each node is the first unclaimed one with its key.
+	same := 0
+	for same < len(d.cur) && same < len(d.prev) {
+		n, o := &d.cur[same], &d.prev[same]
+		if n.kind != o.kind || n.id != o.id || n.parent != o.parent || n.kind == Text && n.text != o.text {
+			break
+		}
+		n.slot = o.slot
+		d.claimed[same] = true
+		same++
+	}
 	d.index(func(n *node) (matchKey, bool) { return prevKey(n, true), true })
-	for i := range d.cur {
+	for i := same; i < len(d.cur); i++ {
 		n := &d.cur[i]
 		n.slot = unmatched
 		if n.parent >= 0 && d.cur[n.parent].slot == unmatched {
@@ -591,8 +651,8 @@ func (d *Differ) rematch() {
 		if d.claimed[i] {
 			continue
 		}
-		if n.motion.exit != 0 {
-			d.linger[i] = max(d.linger[i], n.motion.ms)
+		if n.x != nil && n.x.motion.exit != 0 {
+			d.linger[i] = max(d.linger[i], n.x.motion.ms)
 		}
 		if gone(n.parent) && d.prev[n.parent].kind == Group {
 			d.linger[n.parent] = max(d.linger[n.parent], d.linger[i])
@@ -632,7 +692,7 @@ func (d *Differ) rematch() {
 		d.props(n, kindProps[n.kind])
 	}
 	d.reorder()
-	clear(d.byKey) // do not keep last frame's strings alive
+	d.byKey.forget() // do not keep last frame's strings alive
 }
 
 // slotOf returns the slot of node i of nodes, or 0 (the surface) for -1.
@@ -646,7 +706,8 @@ func slotOf(nodes []node, i int32) int32 {
 // index fills byKey with the unclaimed previous nodes that key accepts. Nodes
 // with equal keys are chained in order.
 func (d *Differ) index(key func(*node) (matchKey, bool)) {
-	clear(d.byKey)
+	t := &d.byKey
+	t.reset(len(d.prev))
 	d.chain = append(d.chain[:0], make([]int32, len(d.prev))...)
 	for i := len(d.prev) - 1; i >= 0; i-- {
 		if d.claimed[i] {
@@ -656,24 +717,82 @@ func (d *Differ) index(key func(*node) (matchKey, bool)) {
 		if !ok {
 			continue
 		}
-		next, dup := d.byKey[k]
-		if !dup {
-			next = -1
-		}
-		d.chain[i] = next
-		d.byKey[k] = int32(i)
+		e := t.find(k, true)
+		d.chain[i] = e.head // -1 if it is new
+		e.head = int32(i)
 	}
 }
 
 // claim takes the first unclaimed previous node with key k.
 func (d *Differ) claim(k matchKey) (int32, bool) {
-	i, ok := d.byKey[k]
-	if !ok || i < 0 {
+	e := d.byKey.find(k, false)
+	if e == nil || e.head < 0 {
 		return 0, false
 	}
+	i := e.head
 	d.claimed[i] = true
-	d.byKey[k] = d.chain[i]
+	e.head = d.chain[i]
 	return i, true
+}
+
+// keyTable is a hash table from matchKeys to the first of a chain of nodes,
+// kept in slices that are reused from frame to frame. Each key is hashed
+// once per lookup, and its text, if any, only then.
+type keyTable struct {
+	entries []keyEntry // a power of two of them
+	seed    maphash.Seed
+	seeded  bool
+}
+
+type keyEntry struct {
+	key  matchKey
+	hash uint64
+	head int32 // the first unclaimed node with the key, or -1 if none is left
+	used bool
+}
+
+// reset empties the table, making room for n keys.
+func (t *keyTable) reset(n int) {
+	if !t.seeded {
+		t.seed, t.seeded = maphash.MakeSeed(), true
+	}
+	size := 16
+	for size < n*2 {
+		size *= 2
+	}
+	if len(t.entries) < size {
+		t.entries = make([]keyEntry, size)
+		return
+	}
+	clear(t.entries)
+}
+
+// forget lets go of the keys' strings.
+func (t *keyTable) forget() { clear(t.entries) }
+
+// find returns k's entry, adding it with no nodes if add is set, or nil.
+func (t *keyTable) find(k matchKey, add bool) *keyEntry {
+	h := uint64(uint32(k.parent))<<32 | uint64(k.id)
+	h ^= uint64(k.kind) << 59
+	if k.text != "" {
+		h ^= maphash.String(t.seed, k.text)
+	}
+	h *= 0x9e3779b97f4a7c15
+	h ^= h >> 29
+	mask := len(t.entries) - 1
+	for i := int(h) & mask; ; i = (i + 1) & mask {
+		e := &t.entries[i]
+		if !e.used {
+			if !add {
+				return nil
+			}
+			*e = keyEntry{key: k, hash: h, head: -1, used: true}
+			return e
+		}
+		if e.hash == h && e.key == k {
+			return e
+		}
+	}
 }
 
 // alloc returns an unused slot.
@@ -689,6 +808,9 @@ func (d *Differ) alloc() int32 {
 
 // update encodes the properties in which n differs from old.
 func (d *Differ) update(old, n *node) {
+	if sameNode(old, n) {
+		return // the usual case, found faster by comparing all at once
+	}
 	var m uint32
 	if old.rect != n.rect {
 		m |= propFrame
@@ -705,9 +827,6 @@ func (d *Differ) update(old, n *node) {
 	if old.ink != n.ink {
 		m |= propInk
 	}
-	if old.fill != n.fill {
-		m |= propFill
-	}
 	if old.radius != n.radius {
 		m |= propRadius
 	}
@@ -717,41 +836,46 @@ func (d *Differ) update(old, n *node) {
 	if old.icon != n.icon {
 		m |= propIcon
 	}
-	if old.content != n.content {
-		m |= propContent
-	}
-	if old.scroll != n.scroll {
-		m |= propScroll
-	}
-	if old.pad != n.pad {
-		m |= propPad
-	}
-	if old.hint != n.hint {
-		m |= propHint
-	}
-	if old.traits != n.traits {
-		m |= propTraits
-	}
-	if old.accent != n.accent {
-		m |= propAccent
-	}
-	if old.shadow != n.shadow {
-		m |= propShadow
-	}
-	if old.pose != n.pose {
-		m |= propPose
-	}
-	if old.touch != n.touch {
-		m |= propTouch
-	}
-	if old.value != n.value {
-		m |= propValue
-	}
-	if old.image != n.image {
-		m |= propImage
-	}
-	if old.motion != n.motion {
-		m |= propMotion
+	if old.x != nil {
+		if old.x.fill != n.x.fill {
+			m |= propFill
+		}
+		if old.x.content != n.x.content {
+			m |= propContent
+		}
+		if old.x.scroll != n.x.scroll {
+			m |= propScroll
+		}
+		if old.x.pad != n.x.pad {
+			m |= propPad
+		}
+		if old.x.hint != n.x.hint {
+			m |= propHint
+		}
+		if old.x.traits != n.x.traits {
+			m |= propTraits
+		}
+		if old.x.accent != n.x.accent {
+			m |= propAccent
+		}
+		if old.x.shadow != n.x.shadow {
+			m |= propShadow
+		}
+		if old.x.pose != n.x.pose {
+			m |= propPose
+		}
+		if old.x.touch != n.x.touch {
+			m |= propTouch
+		}
+		if old.x.value != n.x.value {
+			m |= propValue
+		}
+		if old.x.image != n.x.image {
+			m |= propImage
+		}
+		if old.x.motion != n.x.motion {
+			m |= propMotion
+		}
 	}
 	if m != 0 {
 		d.props(n, m)
@@ -805,10 +929,10 @@ func (d *Differ) props(n *node, m uint32) {
 		d.color(n.ink)
 	}
 	if m&propFill != 0 {
-		d.color(n.fill.rest)
-		d.color(n.fill.hover)
-		d.color(n.fill.press)
-		d.color(n.fill.border)
+		d.color(n.x.fill.rest)
+		d.color(n.x.fill.hover)
+		d.color(n.x.fill.press)
+		d.color(n.x.fill.border)
 	}
 	if m&propRadius != 0 {
 		d.word(uint32(n.radius))
@@ -820,53 +944,53 @@ func (d *Differ) props(n *node, m uint32) {
 		d.word(uint32(n.icon))
 	}
 	if m&propContent != 0 {
-		d.vec(n.content)
+		d.vec(n.x.content)
 	}
 	if m&propScroll != 0 {
-		d.vec(n.scroll)
+		d.vec(n.x.scroll)
 	}
 	if m&propPad != 0 {
-		d.word(uint32(n.pad))
+		d.word(uint32(n.x.pad))
 	}
 	if m&propHint != 0 {
-		d.str(n.hint)
+		d.str(n.x.hint)
 	}
 	if m&propTraits != 0 {
-		d.word(n.traits)
+		d.word(n.x.traits)
 	}
 	if m&propAccent != 0 {
-		d.color(n.accent.caret)
-		d.color(n.accent.selection)
+		d.color(n.x.accent.caret)
+		d.color(n.x.accent.selection)
 	}
 	if m&propShadow != 0 {
-		d.word(uint32(n.shadow))
+		d.word(uint32(n.x.shadow))
 	}
 	if m&propPose != 0 {
-		d.float(1 - n.pose.fade)
-		d.float(n.pose.scale)
-		d.float(n.pose.turn)
-		d.vec(n.pose.offset)
+		d.float(1 - n.x.pose.fade)
+		d.float(n.x.pose.scale)
+		d.float(n.x.pose.turn)
+		d.vec(n.x.pose.offset)
 	}
 	if m&propMotion != 0 {
-		w := uint32(n.motion.enter) | uint32(n.motion.exit)<<8 | uint32(n.motion.curve)<<16
-		if n.motion.change {
+		w := uint32(n.x.motion.enter) | uint32(n.x.motion.exit)<<8 | uint32(n.x.motion.curve)<<16
+		if n.x.motion.change {
 			w |= 1 << 24
 		}
 		d.word(w)
-		d.word(uint32(n.motion.ms))
+		d.word(uint32(n.x.motion.ms))
 	}
 	if m&propImage != 0 {
-		d.word(uint32(n.image.id))
-		d.word(uint32(n.image.fit))
-		d.str(n.image.url)
+		d.word(uint32(n.x.image.id))
+		d.word(uint32(n.x.image.fit))
+		d.str(n.x.image.url)
 	}
 	if m&propValue != 0 {
-		d.float(n.value)
+		d.float(n.x.value)
 	}
 	if m&propTouch != 0 {
-		d.word(uint32(n.touch.revealRight))
-		d.word(uint32(n.touch.revealLeft))
-		d.word(uint32(n.touch.handle))
+		d.word(uint32(n.x.touch.revealRight))
+		d.word(uint32(n.x.touch.revealLeft))
+		d.word(uint32(n.x.touch.handle))
 	}
 }
 

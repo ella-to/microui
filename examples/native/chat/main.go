@@ -19,7 +19,6 @@ package main
 
 import (
 	"log"
-	"strconv"
 	"time"
 
 	"ella.to/microui"
@@ -146,7 +145,7 @@ func (a *app) bubble(ctx *microui.Context, i int) {
 		v.Motion = microui.Motion{Enter: microui.Fade | microui.Zoom | microui.EdgeBottom | microui.Near}
 	}
 	ctx.LayoutSetNext(box, false)
-	ctx.PushID(strconv.Itoa(i))
+	ctx.PushID(i)
 	ctx.BeginView("bubble", v)
 	ctx.LayoutRow([]int{-1}, ctx.TextHeight(st.Font))
 	ctx.Text(m.text)
