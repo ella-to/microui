@@ -329,12 +329,21 @@ final class Views {
         protected void onMeasure(int wSpec, int hSpec) {
             super.onMeasure(wSpec, hSpec);
             // Scroll views need a fling to be able to reach the far edge, and
-            // touches beyond short content to land somewhere.
+            // touches beyond short content to land somewhere. So it is at
+            // least as large as the scroll view: the size its frame gives
+            // it, not its measured one, which the scroll view sets only after
+            // measuring this. Measured first with none, this would be only as
+            // wide as the content Go reported, and clip off what is drawn
+            // beyond the views that make it up.
             View frame = (View) getParent();
             View viewport = (View) frame.getParent();
-            setMeasuredDimension(
-                    Math.max(width, viewport.getMeasuredWidth()),
-                    Math.max(height, viewport.getMeasuredHeight()));
+            int w = viewport.getMeasuredWidth(), h = viewport.getMeasuredHeight();
+            if (viewport.getLayoutParams() instanceof Place) {
+                Place p = (Place) viewport.getLayoutParams();
+                w = Math.max(w, p.width);
+                h = Math.max(h, p.height);
+            }
+            setMeasuredDimension(Math.max(width, w), Math.max(height, h));
         }
     }
 
