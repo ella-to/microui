@@ -143,6 +143,7 @@ go run ./cmd/microui run web ./examples/native/gallery
 | [`native/chat`](examples/native/chat) | A messaging app that moves with the keyboard |
 | [`native/lists`](examples/native/lists) | Lists to rearrange, and rows to swipe |
 | [`native/board`](examples/native/board) | Cards to drag between columns |
+| [`native/photos`](examples/native/photos) | Pictures to pinch, drag and look at closer |
 
 There are also examples made for the terminal. Run these with
 `go run ./examples/<name>`:
