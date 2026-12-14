@@ -693,6 +693,21 @@ ctx.Image(a.logo, microui.Picture{Radius: 12, Label: "Our logo"})
 `NewImage` takes the contents of a PNG, JPEG or GIF file. For a picture on the
 internet, use `microui.ImageURL("https://…")`, which loads it when it's needed.
 
+**A picture to look at closer** only needs to be told so:
+
+```go
+if ctx.Image(a.photo, microui.Picture{Zoom: true, Label: "The beach"}).Submitted() {
+	a.bare = !a.bare // tapped once: show or hide what is around it
+}
+```
+
+People can then pinch it, tap or click it twice, and drag it about; with a mouse,
+the wheel zooms while Ctrl is held. The platform does all of that by itself. Until
+the picture is zoomed, drags go to whatever it is in, so you can put it in a view
+with `Swipe: microui.SwipeDown` to have it put away that way.
+[`photos`](examples/native/photos/main.go) does this with pictures that fill the
+screen. In a terminal, `Zoom` does nothing.
+
 There are more than forty icons built in, all called `microui.Icon…`. Use them by
 themselves or in buttons:
 

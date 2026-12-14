@@ -8,7 +8,7 @@ globalThis.microuiHost = function () {
     EDIT = 9, FOCUS = 10, GESTURE = 11, BACK = 12, URL_IS = 13, SLIDE = 14, KEYBOARD = 15, APPEARANCE = 17, DRAG = 18, PULL = 19, DISMISS = 20;
   const GROUP = 1, CLIP = 2, SCROLLER = 3, BUTTON = 4, BOX = 5, TEXT = 6, ICON = 7,
     FIELD = 8, AREA = 9, VIEW = 10, IMAGE = 11,
-    SLIDER = 12, DATE = 13;
+    SLIDER = 12, DATE = 13, ZOOM_IN = 14;
   const LOADING = 1, DISABLED = 2, PLATFORM = 4, CENTER = 8, RIGHT = 16, FOCUSED = 32,
     INERT = 64, PRESSABLE = 128, LONG_PRESS = 256, CLIPPED = 512, SELECTED = 1024, DRAGGABLE = 2048, SWIPE_SHIFT = 16;
   const NO_CORRECT = 1 << 16, PASSWORD = 1 << 17, READ_ONLY = 1 << 18, SELECT_ON_FOCUS = 1 << 19;
@@ -47,6 +47,11 @@ globalThis.microuiHost = function () {
 .mui-r { margin: 0; touch-action: pan-y; accent-color: var(--accent); cursor: pointer; }
 .mui-f.themed[type=date] { color-scheme: inherit; }
 .mui-m { user-select: none; -webkit-user-drag: none; pointer-events: none; }
+.mui-z { overflow: hidden; outline: none; cursor: zoom-in; touch-action: pan-x pan-y; }
+.mui-z:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+.mui-z.in { cursor: grab; touch-action: none; }
+.mui-z.in:active { cursor: grabbing; }
+.mui-z img { display: block; width: 100%; height: 100%; object-fit: contain; transform-origin: 0 0; }
 .mui-p { cursor: pointer; }
 .mui-p:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
 .mui-p:active:not(.mui-moving, :has(.mui-b:active, .mui-p:active, .mui-moving)) { opacity: .7; }
@@ -156,6 +161,17 @@ globalThis.microuiHost = function () {
         v.el.decoding = "async";
         v.el.draggable = false;
         name += " mui-m";
+        break;
+      case ZOOM_IN:
+        v.el = document.createElement("div");
+        v.image = document.createElement("img");
+        v.image.decoding = "async";
+        v.image.draggable = false;
+        v.image.className = "mui-m";
+        v.el.append(v.image);
+        v.el.tabIndex = 0;
+        zoomable(v);
+        name += " mui-z";
         break;
       case SLIDER:
         v.el = document.createElement("input");
@@ -442,7 +458,7 @@ globalThis.microuiHost = function () {
 
     // Whatever was pressed is in this view and not in something in it that
     // responds itself.
-    const others = ".mui-b, .mui-f, .mui-p, .mui-r";
+    const others = ".mui-b, .mui-f, .mui-p, .mui-r, .mui-z";
     const mine = (ev) => [el, null].includes(ev.target.closest(others));
     const press = (ev) => {
       if (swallow) { swallow = false; return; }
@@ -627,6 +643,168 @@ globalThis.microuiHost = function () {
     const watched = [["pointermove", move], ["pointerup", end], ["pointercancel", end]];
   }
 
+  // Lets the user look closer at a picture, by any means a browser has. Nothing
+  // of that involves Go. Until the picture is zoomed, drags are left to what it
+  // is in.
+  function zoomable(v) {
+    const el = v.el, img = v.image;
+    const down = new Map(); // the pointers on it, by id
+    let zoom = 1, x = 0, y = 0; // the picture is moved by (x, y), then scaled
+    let last = null;   // the middle of the pointers, and how far apart they are
+    let moved = false; // it is no tap
+    let flying = 0;    // the frame in which it moves on by itself
+    let speed = [0, 0], when = 0;
+    let tap = 0;       // timer: was it one tap, or the first of two?
+
+    // within keeps the picture in the view, in the middle where there is room
+    // to spare. gap is what it leaves free at each side when not zoomed.
+    const within = (at, room, gap) => {
+      const size = (room - 2 * gap) * zoom;
+      return size <= room ? (room - size) / 2 - gap * zoom : Math.min(Math.max(at, room - size - gap * zoom), -gap * zoom);
+    };
+    const show = (ms = 0) => {
+      const w = el.clientWidth, h = el.clientHeight, iw = img.naturalWidth, ih = img.naturalHeight;
+      const k = iw && ih ? Math.min(w / iw, h / ih) : 0;
+      x = within(x, w, k ? (w - iw * k) / 2 : 0);
+      y = within(y, h, k ? (h - ih * k) / 2 : 0);
+      img.style.transition = ms && !calm.matches ? `transform ${ms}ms ${curves[0]}` : "none";
+      img.style.transform = zoom === 1 ? "" : `translate(${x}px, ${y}px) scale(${zoom})`;
+      el.classList.toggle("in", zoom > 1.01);
+    };
+    // zoomTo zooms, keeping what is at (cx, cy), in the window, there.
+    const zoomTo = (z, cx, cy, ms) => {
+      const r = el.getBoundingClientRect(), px = cx - r.left, py = cy - r.top;
+      // Far enough for each of its pixels to be seen.
+      const most = Math.max(4, 2 * img.naturalWidth / (el.clientWidth * devicePixelRatio || 1));
+      z = Math.min(Math.max(z, 1), most);
+      x = px - (px - x) * z / zoom;
+      y = py - (py - y) * z / zoom;
+      zoom = z;
+      show(ms);
+    };
+    const toggle = (cx, cy) => zoomTo(zoom > 1.01 ? 1 : 2.5, cx, cy, 250);
+    const middle = () => {
+      const r = el.getBoundingClientRect();
+      return [r.left + r.width / 2, r.top + r.height / 2];
+    };
+    const reset = () => { cancelAnimationFrame(flying); zoom = 1; x = y = 0; show(); };
+    img.addEventListener("load", reset);
+    v.reset = reset;
+
+    const act = (cx, cy, touch) => {
+      const o = root.getBoundingClientRect();
+      if (v.slot >= 0) send(ACTION, v.slot, cx - o.left, cy - o.top, touch ? 1 : 0);
+    };
+    el.addEventListener("click", (ev) => {
+      if (moved) return;
+      if (tap) {
+        clearTimeout(tap);
+        tap = 0;
+        toggle(ev.clientX, ev.clientY);
+        return;
+      }
+      tap = setTimeout(() => { tap = 0; act(ev.clientX, ev.clientY, ev.pointerType === "touch"); }, 280);
+    });
+    el.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" || ev.key === " ") act(...middle());
+      else if (ev.key === "+" || ev.key === "=") zoomTo(zoom * 1.5, ...middle(), 150);
+      else if (ev.key === "-") zoomTo(zoom / 1.5, ...middle(), 150);
+      else if (ev.key === "0") zoomTo(1, ...middle(), 150);
+      else if (zoom > 1.01 && ev.key.startsWith("Arrow")) {
+        x += { ArrowLeft: 60, ArrowRight: -60 }[ev.key] || 0;
+        y += { ArrowUp: 60, ArrowDown: -60 }[ev.key] || 0;
+        show(100);
+      } else return;
+      ev.preventDefault();
+    });
+    // The wheel zooms with Ctrl held, which is also what pinching a trackpad
+    // looks like. Otherwise it moves a zoomed picture, or is not for this.
+    el.addEventListener("wheel", (ev) => {
+      const line = ev.deltaMode === 1 ? 16 : 1;
+      cancelAnimationFrame(flying);
+      if (ev.ctrlKey || ev.metaKey) {
+        const by = Math.min(Math.max(ev.deltaY * line, -50), 50);
+        zoomTo(zoom * Math.exp(-by / 100), ev.clientX, ev.clientY);
+      } else if (zoom > 1.01) {
+        x -= ev.deltaX * line;
+        y -= ev.deltaY * line;
+        show();
+      } else return;
+      ev.preventDefault();
+    }, { passive: false });
+    // Safari has events of its own for pinching a trackpad. On a phone it sends
+    // them too, along with the pointers'.
+    let from = 1;
+    el.addEventListener("gesturestart", (ev) => { ev.preventDefault(); from = zoom; });
+    el.addEventListener("gesturechange", (ev) => {
+      ev.preventDefault();
+      if (!down.size) zoomTo(from * ev.scale, ev.clientX, ev.clientY);
+    });
+    // Two fingers are never for scrolling the page.
+    el.addEventListener("touchstart", (ev) => { if (ev.touches.length > 1) ev.preventDefault(); }, { passive: false });
+
+    const measure = () => {
+      const p = [...down.values()];
+      const mx = p.reduce((s, q) => s + q.x, 0) / p.length, my = p.reduce((s, q) => s + q.y, 0) / p.length;
+      return { x: mx, y: my, apart: p.length > 1 ? Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) : 0 };
+    };
+    el.addEventListener("pointerdown", (ev) => {
+      if (ev.button > 0 || down.size > 1) return;
+      cancelAnimationFrame(flying);
+      if (!down.size) {
+        moved = false;
+        start = { x: ev.clientX, y: ev.clientY };
+        // Before what it is in hears of them, which may want to be swiped.
+        for (const [type, f] of watched) window.addEventListener(type, f, true);
+      }
+      down.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+      last = measure();
+      speed = [0, 0];
+      when = ev.timeStamp;
+    });
+    let start = null;
+    const move = (ev) => {
+      if (!down.has(ev.pointerId)) return;
+      down.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+      if (Math.hypot(ev.clientX - start.x, ev.clientY - start.y) > 6 || down.size > 1) moved = true;
+      // What it is in is being swiped, or may yet be.
+      if (el.closest(".mui-moving") || (zoom <= 1.01 && down.size < 2)) { last = measure(); return; }
+      ev.taken = true;
+      if (!moved) return;
+      const now = measure(), dx = now.x - last.x, dy = now.y - last.y;
+      const ms = Math.max(ev.timeStamp - when, 1);
+      speed = [0.7 * dx / ms + 0.3 * speed[0], 0.7 * dy / ms + 0.3 * speed[1]];
+      when = ev.timeStamp;
+      x += dx;
+      y += dy;
+      if (last.apart && now.apart) zoomTo(zoom * now.apart / last.apart, now.x, now.y);
+      else show();
+      last = now;
+    };
+    const end = (ev) => {
+      if (!down.delete(ev.pointerId)) return;
+      // Almost whole is whole: it could not be told, yet takes drags.
+      if (down.size === 1 && zoom > 1 && zoom < 1.1) zoomTo(1, ...middle(), 150);
+      if (down.size) { last = measure(); speed = [0, 0]; return; }
+      for (const [type, f] of watched) window.removeEventListener(type, f, true);
+      if (ev.type !== "pointerup" || !moved || zoom <= 1.01 || calm.matches || ev.timeStamp - when > 60) return;
+      // On it glides, slowing down.
+      let t = performance.now();
+      const glide = (now) => {
+        const ms = now - t;
+        t = now;
+        x += speed[0] * ms;
+        y += speed[1] * ms;
+        const slow = Math.exp(-ms / 160);
+        speed = [speed[0] * slow, speed[1] * slow];
+        show();
+        if (Math.hypot(...speed) > 0.02) flying = requestAnimationFrame(glide);
+      };
+      flying = requestAnimationFrame(glide);
+    };
+    const watched = [["pointermove", move], ["pointerup", end], ["pointercancel", end]];
+  }
+
   // ---- batches ------------------------------------------------------------
 
   function apply(bytes, length) {
@@ -701,6 +879,7 @@ globalThis.microuiHost = function () {
       if (m & 1) {
         const x = i32(), y = i32(), w = i32(), h = i32();
         s.left = px(x); s.top = px(y); s.width = px(w); s.height = px(h);
+        if (v.kind === ZOOM_IN && (v.w !== w || v.h !== h)) { v.w = w; v.h = h; v.reset(); }
         if (v.kind === TEXT) s.lineHeight = px(h);
         if (v.kind === SCROLLER) { v.width = w; overflow(v); }
       }
@@ -766,6 +945,7 @@ globalThis.microuiHost = function () {
       if (m & 4096) {
         const s = str();
         if (v.kind === IMAGE) v.el.alt = s;
+        else if (v.kind === ZOOM_IN) v.image.alt = s;
         else if (v.kind !== VIEW) v.el.placeholder = s;
         else if (s) v.el.setAttribute("aria-label", s);
         else v.el.removeAttribute("aria-label");
@@ -785,8 +965,9 @@ globalThis.microuiHost = function () {
       }
       if (m & 262144) {
         const id = u32(), fit = u32(), url = str();
-        v.el.style.objectFit = ["cover", "contain", "fill"][fit];
-        v.el.src = url || images[id];
+        const img = v.image || v.el;
+        if (!v.image) img.style.objectFit = ["cover", "contain", "fill"][fit];
+        img.src = url || images[id];
       }
       if (m & 524288) { const x = f32(); if (+v.el.value !== x) v.el.value = x; }
       if (m & 1048576) v.touch = { right: u32(), left: u32(), handle: u32() };
@@ -839,7 +1020,7 @@ globalThis.microuiHost = function () {
     const pointer = (kind) => (ev) => {
       if (!ev.isPrimary || ev.taken || (kind !== MOVE && ev.button > 0)) return;
       // Native buttons and fields handle presses themselves.
-      if (kind === DOWN && ev.target.closest?.(".mui-b, .mui-f, .mui-p, .mui-r")) return;
+      if (kind === DOWN && ev.target.closest?.(".mui-b, .mui-f, .mui-p, .mui-r, .mui-z")) return;
       const o = root.getBoundingClientRect();
       send(kind, 0, ev.clientX - o.left, ev.clientY - o.top, ev.pointerType === "touch" ? 1 : 0);
     };

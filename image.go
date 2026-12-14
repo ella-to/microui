@@ -176,23 +176,42 @@ type Picture struct {
 	Radius int
 	// Label describes it to those who cannot see it.
 	Label string
+	// Zoom lets the user look closer: by pinching, by tapping twice, by
+	// clicking twice, or with the wheel and Ctrl held. Dragging moves a picture
+	// that has been zoomed. One that has not leaves drags to what it is in, so
+	// a View around it can still be swiped, and a list scrolled.
+	//
+	// It is shown whole at first, whatever Fit is, and it takes taps, which
+	// Image returns. The platform does all of this itself: the UI is not run
+	// for it, and is not told how far the picture is zoomed. Only renderers
+	// with native widgets can; elsewhere it is like any other picture.
+	Zoom bool
 }
 
 // Image shows m in the next layout cell. m may be nil, for one that is yet to
 // come: its place is held.
-func (c *Context) Image(m *Image, p Picture) {
+//
+// The result is Submitted when a picture that can be zoomed is tapped once,
+// for showing and hiding what is around it. Others are never: put them in a
+// View that is Pressable.
+func (c *Context) Image(m *Image, p Picture) Result {
 	r := c.LayoutNext()
 	cr := c.GetClipRect()
 	if checkClipRect(r, cr) == clipAll {
-		return
+		return 0
 	}
 	if m == nil || !c.Widgets.Has(WidgetImage) {
 		c.DrawRect(r, c.Style.Colors[ColorBase])
 		if p.Label != "" {
 			c.DrawControlText(p.Label, r, ColorText, OptAlignCenter)
 		}
-		return
+		return 0
 	}
-	w := c.pushWidget(CommandWidget, WidgetImage, hashUint64(c.idSeed(), uint64(uint32(m.id))), r)
-	w.Image, w.Fit, w.Radius, w.Text = m, p.Fit, p.Radius, p.Label
+	id := hashUint64(c.idSeed(), uint64(uint32(m.id)))
+	w := c.pushWidget(CommandWidget, WidgetImage, id, r)
+	w.Image, w.Fit, w.Radius, w.Text, w.Zoom = m, p.Fit, p.Radius, p.Label, p.Zoom
+	if c.takeAction(id) && p.Zoom {
+		return ResSubmit
+	}
+	return 0
 }

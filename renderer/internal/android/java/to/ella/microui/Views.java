@@ -5,7 +5,9 @@ import android.annotation.SuppressLint;
 import android.app.DatePickerDialog;
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Matrix;
 import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Rect;
@@ -20,10 +22,12 @@ import android.text.InputType;
 import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.util.TypedValue;
+import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
@@ -39,6 +43,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
+import android.widget.OverScroller;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
@@ -94,6 +99,9 @@ final class Views {
                 break;
             case Host.KIND_IMAGE:
                 n = new Picture(c);
+                break;
+            case Host.KIND_ZOOM:
+                n = new Zoom(c);
                 break;
             case Host.KIND_VIEW:
                 n = new Pane(c);
@@ -1352,7 +1360,7 @@ final class Views {
     }
 
     /** An image. */
-    static final class Picture extends ImageView implements Node {
+    static class Picture extends ImageView implements Node {
         private String url = "";
         private int radius;
 
@@ -1370,6 +1378,15 @@ final class Views {
 
         @Override
         public void setSlot(int s) {}
+
+        void fit(ScaleType how) {
+            setScaleType(how);
+        }
+
+        /** How many times closer than its size one can look at it, for how large to load it. */
+        int closest() {
+            return 1;
+        }
 
         @Override
         public void props(int mask, ByteBuffer ops) {
@@ -1391,12 +1408,11 @@ final class Views {
                 int id = ops.getInt(), fit = ops.getInt();
                 String from = Host.readText(ops);
                 url = from;
-                setScaleType(
-                        fit == 0 ? ScaleType.CENTER_CROP : fit == 1 ? ScaleType.FIT_CENTER : ScaleType.FIT_XY);
-                setImageBitmap(from.isEmpty() ? Host.images.get(id) : null);
+                fit(fit == 0 ? ScaleType.CENTER_CROP : fit == 1 ? ScaleType.FIT_CENTER : ScaleType.FIT_XY);
+                setImageBitmap(from.isEmpty() ? Host.image(id) : null);
                 if (!from.isEmpty()) {
                     Host.load(
-                            from, getLayoutParams().width,
+                            from, getLayoutParams().width * closest(),
                             (b, late) -> {
                                 if (!url.equals(from)) {
                                     return; // showing another by now
@@ -1409,6 +1425,229 @@ final class Views {
                             });
                 }
             }
+        }
+    }
+
+    /** An image to look at closer. Nothing of that involves Go. */
+    static final class Zoom extends Picture {
+        private int slot;
+        private float whole = 1; // the scale at which all of it can be seen
+        private float zoom = 1; // relative to that
+        private float left, top; // where its corner is
+        private float width, height; // of the image, in its own pixels
+        private final Matrix matrix = new Matrix();
+        private final ScaleGestureDetector pinch;
+        private final GestureDetector touch;
+        private final OverScroller fling;
+        private ValueAnimator zooming;
+
+        Zoom(Context c) {
+            super(c);
+            setScaleType(ScaleType.MATRIX);
+            setClickable(true);
+            fling = new OverScroller(c);
+            pinch =
+                    new ScaleGestureDetector(
+                            c,
+                            new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                                @Override
+                                public boolean onScale(ScaleGestureDetector d) {
+                                    zoomTo(zoom * d.getScaleFactor(), d.getFocusX(), d.getFocusY());
+                                    return true;
+                                }
+
+                                // Almost whole is whole: it could not be told, yet takes drags.
+                                @Override
+                                public void onScaleEnd(ScaleGestureDetector d) {
+                                    if (zoom > 1 && zoom < 1.1f) {
+                                        glide(1, getWidth() / 2f, getHeight() / 2f);
+                                    }
+                                }
+                            });
+            pinch.setQuickScaleEnabled(false); // a second tap is enough
+            touch =
+                    new GestureDetector(
+                            c,
+                            new GestureDetector.SimpleOnGestureListener() {
+                                @Override
+                                public boolean onSingleTapConfirmed(MotionEvent e) {
+                                    act(e.getX(), e.getY());
+                                    return true;
+                                }
+
+                                @Override
+                                public boolean onDoubleTap(MotionEvent e) {
+                                    glide(zoomed() ? 1 : 2.5f, e.getX(), e.getY());
+                                    return true;
+                                }
+
+                                @Override
+                                public boolean onScroll(MotionEvent a, MotionEvent b, float dx, float dy) {
+                                    left -= dx;
+                                    top -= dy;
+                                    show();
+                                    return true;
+                                }
+
+                                @Override
+                                public boolean onFling(MotionEvent a, MotionEvent b, float vx, float vy) {
+                                    float w = getWidth() - width * whole * zoom, h = getHeight() - height * whole * zoom;
+                                    fling.fling(
+                                            (int) left, (int) top, (int) vx, (int) vy, (int) Math.min(w, left),
+                                            (int) Math.max(0, left), (int) Math.min(h, top), (int) Math.max(0, top));
+                                    postInvalidateOnAnimation();
+                                    return true;
+                                }
+                            });
+            touch.setIsLongpressEnabled(false);
+        }
+
+        @Override
+        public void setSlot(int s) {
+            slot = s;
+        }
+
+        @Override
+        void fit(ScaleType how) {} // it is shown whole
+
+        @Override
+        int closest() {
+            return 3;
+        }
+
+        boolean zoomed() {
+            return zoom > 1.01f;
+        }
+
+        @Override
+        public void setImageBitmap(Bitmap b) {
+            super.setImageBitmap(b);
+            width = b == null ? 0 : b.getWidth();
+            height = b == null ? 0 : b.getHeight();
+            reset();
+        }
+
+        @Override
+        protected void onSizeChanged(int w, int h, int oldW, int oldH) {
+            super.onSizeChanged(w, h, oldW, oldH);
+            reset();
+        }
+
+        /** Shows all of it. */
+        private void reset() {
+            if (fling == null) {
+                return; // still being made
+            }
+            still();
+            zoom = 1;
+            whole = width > 0 && height > 0 ? Math.min(getWidth() / width, getHeight() / height) : 1;
+            show();
+        }
+
+        /** Stops what it is doing by itself. */
+        private void still() {
+            fling.forceFinished(true);
+            if (zooming != null) {
+                zooming.cancel();
+                zooming = null;
+            }
+        }
+
+        /** Keeps the image in the view: in the middle where there is room to spare. */
+        private static float within(float at, float size, float room) {
+            return size <= room ? (room - size) / 2 : Math.min(Math.max(at, room - size), 0);
+        }
+
+        private void show() {
+            float k = whole * zoom;
+            left = within(left, width * k, getWidth());
+            top = within(top, height * k, getHeight());
+            matrix.setScale(k, k);
+            matrix.postTranslate(left, top);
+            setImageMatrix(matrix);
+        }
+
+        /** Zooms to z, keeping what is at (x, y) there. */
+        private void zoomTo(float z, float x, float y) {
+            // Far enough for each of its pixels to be seen.
+            z = Math.min(Math.max(z, 1), Math.max(4, 2 / whole));
+            float by = z / zoom;
+            left = x - (x - left) * by;
+            top = y - (y - top) * by;
+            zoom = z;
+            show();
+        }
+
+        private void glide(float z, float x, float y) {
+            still();
+            zooming = ValueAnimator.ofFloat(zoom, z).setDuration(250);
+            zooming.setInterpolator(new PathInterpolator(0.2f, 0.8f, 0.2f, 1));
+            zooming.addUpdateListener(a -> zoomTo((float) a.getAnimatedValue(), x, y));
+            zooming.start();
+        }
+
+        @Override
+        public void computeScroll() {
+            if (fling.computeScrollOffset()) {
+                left = fling.getCurrX();
+                top = fling.getCurrY();
+                show();
+                postInvalidateOnAnimation();
+            }
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            super.onDetachedFromWindow();
+            still();
+        }
+
+        private void act(float x, float y) {
+            if (slot <= 0) {
+                return;
+            }
+            int[] here = new int[2], origin = new int[2];
+            getLocationInWindow(here);
+            Host.surface.getLocationInWindow(origin);
+            Host.nativeEvent(
+                    Host.EV_ACTION, slot, (here[0] - origin[0] + x) / Host.density,
+                    (here[1] - origin[1] + y) / Host.density, 1, 0, 0, 0);
+        }
+
+        @Override
+        public boolean performClick() {
+            act(getWidth() / 2f, getHeight() / 2f);
+            return true;
+        }
+
+        @Override
+        @SuppressLint("ClickableViewAccessibility")
+        public boolean onTouchEvent(MotionEvent e) {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    still();
+                    if (zoomed()) {
+                        getParent().requestDisallowInterceptTouchEvent(true);
+                    }
+                    break;
+                case MotionEvent.ACTION_POINTER_DOWN:
+                    getParent().requestDisallowInterceptTouchEvent(true);
+                    break;
+            }
+            pinch.onTouchEvent(e);
+            touch.onTouchEvent(e);
+            return true;
+        }
+
+        /** The wheel zooms with Ctrl held, as pinching a trackpad does. */
+        @Override
+        public boolean onGenericMotionEvent(MotionEvent e) {
+            if (e.getActionMasked() != MotionEvent.ACTION_SCROLL || (e.getMetaState() & KeyEvent.META_CTRL_ON) == 0) {
+                return super.onGenericMotionEvent(e);
+            }
+            still();
+            zoomTo(zoom * (float) Math.pow(1.2, e.getAxisValue(MotionEvent.AXIS_VSCROLL)), e.getX(), e.getY());
+            return true;
         }
     }
 
@@ -1907,6 +2146,9 @@ final class Views {
                     dragging = false;
                     return false;
                 case MotionEvent.ACTION_MOVE:
+                    if (!dragging && e.getPointerCount() > 1) {
+                        watching = false; // two fingers pinch what is in it
+                    }
                     if (!watching) {
                         return false;
                     }
@@ -1998,7 +2240,8 @@ final class Views {
             Rect r = new Rect();
             for (int i = g.getChildCount() - 1; i >= 0; i--) {
                 View v = g.getChildAt(i);
-                if (!(v instanceof ViewGroup)) {
+                boolean zoomed = v instanceof Zoom && ((Zoom) v).zoomed();
+                if (!(v instanceof ViewGroup) && !zoomed) {
                     continue;
                 }
                 int[] at = new int[2];
@@ -2007,7 +2250,7 @@ final class Views {
                 if (!r.contains((int) startX, (int) startY)) {
                     continue;
                 }
-                if (v instanceof ScrollView && (dir == 8 && v.canScrollVertically(-1) || dir == 4 && v.canScrollVertically(1))
+                if (zoomed || v instanceof ScrollView && (dir == 8 && v.canScrollVertically(-1) || dir == 4 && v.canScrollVertically(1))
                         || v instanceof HorizontalScrollView
                                 && (dir == 2 && v.canScrollHorizontally(-1) || dir == 1 && v.canScrollHorizontally(1))
                         || scrolls((ViewGroup) v, dir)) {

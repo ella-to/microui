@@ -14,7 +14,7 @@ extern void muiGoEdit(int32_t slot, char *s, int n);
 extern void muiGoFrame(void);
 
 enum { EvViewport = 2, EvAction, EvScroll, EvMove, EvDown, EvUp, EvFocus = 10, EvGesture, EvSlide = 14, EvKeyboard, EvCorners, EvAppearance, EvDrag, EvPull, EvDismiss };
-enum { KindGroup = 1, KindClip, KindScroll, KindButton, KindBox, KindText, KindIcon, KindField, KindArea, KindView, KindImage, KindSlider, KindDate };
+enum { KindGroup = 1, KindClip, KindScroll, KindButton, KindBox, KindText, KindIcon, KindField, KindArea, KindView, KindImage, KindSlider, KindDate, KindZoom };
 enum { OpCreate = 1, OpRemove, OpMove, OpProps, OpBackground, OpForget, OpExit };
 enum {
   PropFrame = 1 << 0,
@@ -213,6 +213,103 @@ void muiDefineImage(int32_t id, const void *data, int n) {
     });
   }] resume];
 }
+// What it is in, if it can be zoomed, fits it in again.
+- (void)setImage:(UIImage *)m {
+  [super setImage:m];
+  [self.superview setNeedsLayout];
+}
+@end
+
+// An image to look at closer. Nothing of that involves Go.
+@interface MUIZoom : UIScrollView <MUIView, UIScrollViewDelegate>
+@property(nonatomic) MUIImage *picture;
+@property(nonatomic) CGSize room, whole; // its own size, and that of the picture when not zoomed
+@end
+
+@implementation MUIZoom
+@synthesize slot;
+
+- (instancetype)init {
+  if ((self = [super initWithFrame:CGRectZero])) {
+    self.delegate = self;
+    self.showsVerticalScrollIndicator = self.showsHorizontalScrollIndicator = NO;
+    self.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    self.decelerationRate = UIScrollViewDecelerationRateFast;
+    self.picture = [MUIImage new];
+    [self addSubview:self.picture];
+    UITapGestureRecognizer *one = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped:)];
+    UITapGestureRecognizer *two = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tappedTwice:)];
+    two.numberOfTapsRequired = 2;
+    [one requireGestureRecognizerToFail:two];
+    [self addGestureRecognizer:one];
+    [self addGestureRecognizer:two];
+  }
+  return self;
+}
+
+// busy reports whether drags are for the picture rather than what it is in.
+- (BOOL)busy { return self.zoomScale > self.minimumZoomScale + 0.01 || self.pinchGestureRecognizer.numberOfTouches > 1; }
+
+- (UIView *)viewForZoomingInScrollView:(UIScrollView *)s { return self.picture; }
+
+// Almost whole is whole: it could not be told, yet takes drags.
+- (void)scrollViewDidEndZooming:(UIScrollView *)s withView:(UIView *)v atScale:(CGFloat)scale {
+  if (scale > 1 && scale < 1.1) [self setZoomScale:1 animated:YES];
+}
+
+- (void)layoutSubviews {
+  [super layoutSubviews];
+  CGSize room = self.bounds.size, size = self.picture.image.size, whole = room;
+  if (size.width > 0 && size.height > 0) {
+    CGFloat k = MIN(room.width / size.width, room.height / size.height);
+    whole = CGSizeMake(size.width * k, size.height * k);
+  }
+  if (!CGSizeEqualToSize(room, self.room) || !CGSizeEqualToSize(whole, self.whole)) {
+    self.room = room;
+    self.whole = whole;
+    self.maximumZoomScale = 1;
+    self.zoomScale = 1;
+    self.picture.frame = (CGRect){CGPointZero, whole};
+    self.contentSize = whole;
+    // Far enough for each of its pixels to be seen.
+    CGFloat pixels = whole.width > 0 ? size.width * self.picture.image.scale / (whole.width * self.traitCollection.displayScale) : 1;
+    self.maximumZoomScale = MAX(4, 2 * pixels);
+  }
+  // In the middle, where there is room to spare.
+  CGRect f = self.picture.frame;
+  f.origin.x = MAX((room.width - f.size.width) / 2, 0);
+  f.origin.y = MAX((room.height - f.size.height) / 2, 0);
+  if (!CGRectEqualToRect(f, self.picture.frame)) self.picture.frame = f;
+}
+
+- (void)tapped:(UITapGestureRecognizer *)g {
+  if (self.slot < 0) return;
+  CGPoint p = [g locationInView:root];
+  muiGoEvent(EvAction, self.slot, p.x, p.y, 1, 0, 0, 0);
+}
+
+- (void)tappedTwice:(UITapGestureRecognizer *)g {
+  if (self.zoomScale > self.minimumZoomScale + 0.01) {
+    [self setZoomScale:self.minimumZoomScale animated:YES];
+    return;
+  }
+  CGPoint p = [g locationInView:self.picture];
+  CGSize s = CGSizeMake(self.room.width / 2.5, self.room.height / 2.5);
+  [self zoomToRect:CGRectMake(p.x - s.width / 2, p.y - s.height / 2, s.width, s.height) animated:YES];
+}
+
+- (BOOL)accessibilityActivate {
+  if (self.slot < 0) return NO;
+  CGPoint p = [self.superview convertPoint:self.center toView:root];
+  muiGoEvent(EvAction, self.slot, p.x, p.y, 1, 0, 0, 0);
+  return YES;
+}
+
+// Touches on it are its own, not a pointer's of Go's.
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {}
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {}
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {}
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {}
 @end
 
 @interface MUIIcon : UIView <MUIView>
@@ -525,6 +622,7 @@ static void buzz(UIImpactFeedbackStyle how) {
   if (swipes && !self.pan) {
     self.pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(panned)];
     self.pan.delegate = self;
+    self.pan.maximumNumberOfTouches = 1; // two fingers pinch what is in it
     [self addGestureRecognizer:self.pan];
   }
   self.pan.enabled = swipes;
@@ -683,6 +781,7 @@ static void buzz(UIImpactFeedbackStyle how) {
   }
   // Not if something in the view wants to scroll that way.
   for (UIView *w = [self hitTest:at withEvent:nil]; w && w != self; w = w.superview) {
+    if ([w isKindOfClass:MUIZoom.class] && ((MUIZoom *)w).busy) return NO;
     if (![w isKindOfClass:UIScrollView.class]) continue;
     CGPoint o = ((UIScrollView *)w).contentOffset;
     CGSize c = ((UIScrollView *)w).contentSize, b = w.bounds.size;
@@ -695,7 +794,7 @@ static void buzz(UIImpactFeedbackStyle how) {
 }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer *)other {
-  return g == self.pan && [other.view isKindOfClass:UIScrollView.class];
+  return g == self.pan && [other.view isKindOfClass:UIScrollView.class] && [other isKindOfClass:UIPanGestureRecognizer.class];
 }
 
 - (BOOL)reveals { return self.revealLeft > 0 || self.revealRight > 0; }
@@ -1164,6 +1263,10 @@ static UIView<MUIView> *create(int slot, int kind) {
       v.clipsToBounds = YES;
       v.layer.cornerCurve = kCACornerCurveContinuous;
       break;
+    case KindZoom:
+      v = [MUIZoom new];
+      v.layer.cornerCurve = kCACornerCurveContinuous;
+      break;
     case KindView:
       v = [MUIPane new];
       break;
@@ -1211,7 +1314,8 @@ static void props(UIView<MUIView> *v, uint32_t m, Reader *r) {
   UIView<MUIEditable> *field = [v conformsToProtocol:@protocol(MUIEditable)] ? (UIView<MUIEditable> *)v : nil;
   MUIFieldStyle *look = field.look;
   MUISlider *slider = [v isKindOfClass:MUISlider.class] ? (MUISlider *)v : nil;
-  MUIImage *image = [v isKindOfClass:MUIImage.class] ? (MUIImage *)v : nil;
+  MUIZoom *zoom = [v isKindOfClass:MUIZoom.class] ? (MUIZoom *)v : nil;
+  MUIImage *image = zoom ? zoom.picture : [v isKindOfClass:MUIImage.class] ? (MUIImage *)v : nil;
   MUIPane *pane = [v isKindOfClass:MUIPane.class] ? (MUIPane *)v : nil;
 
   if (m & PropFrame) {
@@ -1268,7 +1372,7 @@ static void props(UIView<MUIView> *v, uint32_t m, Reader *r) {
   if (m & PropRadius) {
     int radius = i32(r);
     button.radius = look.radius = pane.radius = radius;
-    if (image) image.layer.cornerRadius = radius;
+    if (image) v.layer.cornerRadius = radius;
   }
   if (m & PropState) {
     uint32_t b = u32(r);
@@ -1294,8 +1398,9 @@ static void props(UIView<MUIView> *v, uint32_t m, Reader *r) {
     int n = i32(r);
     look.hint = pane.label = string((const char *)r->p, n);
     if (image) {
-      image.accessibilityLabel = string((const char *)r->p, n);
-      image.isAccessibilityElement = n > 0;
+      v.accessibilityLabel = string((const char *)r->p, n);
+      v.accessibilityTraits = UIAccessibilityTraitImage;
+      v.isAccessibilityElement = n > 0;
     }
     r->p += (n + 3) & ~3;
   }
@@ -1328,7 +1433,8 @@ static void props(UIView<MUIView> *v, uint32_t m, Reader *r) {
     int id = i32(r), fit = i32(r), n = i32(r);
     NSString *url = string((const char *)r->p, n);
     r->p += (n + 3) & ~3;
-    image.contentMode = fit == 0   ? UIViewContentModeScaleAspectFill
+    image.contentMode = zoom       ? UIViewContentModeScaleAspectFit
+                        : fit == 0 ? UIViewContentModeScaleAspectFill
                         : fit == 1 ? UIViewContentModeScaleAspectFit
                                    : UIViewContentModeScaleToFill;
     if (n > 0) {

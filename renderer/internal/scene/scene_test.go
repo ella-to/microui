@@ -312,6 +312,7 @@ func TestRandomFrames(t *testing.T) {
 					w.Image = microui.ImageURL([]string{"a", "bcd"}[rng.IntN(2)])
 					w.Fit = microui.Fit(rng.IntN(2))
 					w.Radius = rng.IntN(2)
+					w.Zoom = rng.IntN(2) == 0
 					d.Image(&w)
 				case k == 7:
 					w.Kind = []microui.WidgetKind{microui.WidgetTextbox, microui.WidgetTextarea, microui.WidgetSlider, microui.WidgetDate}[rng.IntN(4)]

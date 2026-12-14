@@ -105,6 +105,7 @@ type Widget struct {
 	// WidgetImage; Text describes it
 	Image *Image
 	Fit   Fit
+	Zoom  bool // the user can look closer; taps are reported with InputAction
 
 	// WidgetView, complete once CommandWidgetEnd is reached
 	View  View

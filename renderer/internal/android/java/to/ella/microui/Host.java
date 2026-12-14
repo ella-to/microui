@@ -58,7 +58,7 @@ final class Host {
     static final int KIND_SCROLL = 3, KIND_BUTTON = 4;
     static final int KIND_BOX = 5, KIND_TEXT = 6, KIND_ICON = 7;
     static final int KIND_FIELD = 8, KIND_AREA = 9, KIND_VIEW = 10, KIND_IMAGE = 11;
-    static final int KIND_SLIDER = 12, KIND_DATE = 13;
+    static final int KIND_SLIDER = 12, KIND_DATE = 13, KIND_ZOOM = 14;
 
     static final int LOADING = 1, DISABLED = 2, PLATFORM_LOOK = 4, CENTER = 8, RIGHT = 16;
     static final int FOCUSED = 32, INERT = 64, PRESSABLE = 128, LONG_PRESS = 256, CLIPPED = 512;
@@ -329,15 +329,32 @@ final class Host {
         icons.put(id, icon);
     }
 
-    static final SparseArray<Bitmap> images = new SparseArray<>();
+    /** The files images were made from, by id. */
+    private static final SparseArray<byte[]> images = new SparseArray<>();
 
     static void defineImage(int id, ByteBuffer data) {
         byte[] b = new byte[data.remaining()];
         data.get(b);
-        images.put(id, BitmapFactory.decodeByteArray(b, 0, b.length));
+        images.put(id, b);
     }
 
-    /** Images loaded lately, by address. */
+    /**
+     * Returns an image made from data. Decoded, one takes many times what its file does, so only
+     * the ones used lately are kept that way, along with those on the screen.
+     */
+    static Bitmap image(int id) {
+        Bitmap b = loaded.get("#" + id);
+        byte[] data = images.get(id);
+        if (b == null && data != null) {
+            b = BitmapFactory.decodeByteArray(data, 0, data.length);
+            if (b != null) {
+                loaded.put("#" + id, b);
+            }
+        }
+        return b;
+    }
+
+    /** Images used lately, by address, or by # and their id. */
     private static final LruCache<String, Bitmap> loaded =
             new LruCache<String, Bitmap>((int) Math.min(Runtime.getRuntime().maxMemory() / 8, 64 << 20)) {
                 @Override

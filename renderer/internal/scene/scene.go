@@ -35,6 +35,7 @@ const (
 	Image
 	Slider
 	Date
+	Zoom // an image to look at closer
 )
 
 func (k Kind) container() bool { return k <= Scroll || k == View }
@@ -224,6 +225,7 @@ var kindProps = [...]uint32{
 	Date:   propFrame | propText | propFont | propInk | propFill | propRadius | propState | propPad | propAccent,
 
 	Image: propFrame | propRadius | propHint | propImage,
+	Zoom:  propFrame | propRadius | propHint | propImage,
 
 	View: propFrame | propFill | propRadius | propState | propHint | propTraits | propShadow | propPose | propMotion | propTouch,
 }
@@ -417,7 +419,11 @@ func (d *Differ) Image(w *microui.Widget) {
 	}
 	x := d.curX.alloc()
 	x.hint, x.image = w.Text, m
-	d.add(node{kind: Image, id: w.ID, radius: int32(w.Radius), x: x}, w.Rect)
+	kind := Image
+	if w.Zoom {
+		kind = Zoom
+	}
+	d.add(node{kind: kind, id: w.ID, radius: int32(w.Radius), x: x}, w.Rect)
 }
 
 // Box adds a filled rectangle.

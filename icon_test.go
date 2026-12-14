@@ -128,8 +128,44 @@ func TestImage(t *testing.T) {
 		if (w != nil) != (name == "native") {
 			t.Errorf("%s: widget %v", name, w)
 		}
-		if w != nil && (w.Image != m || w.Text != "A cat") {
+		if w != nil && (w.Image != m || w.Text != "A cat" || w.Zoom) {
 			t.Errorf("widget %+v", w)
 		}
+	}
+}
+
+func TestZoom(t *testing.T) {
+	m := ImageURL("https://example.com/zoom.png")
+	c := viewCtx()
+	c.Widgets |= Widgets(WidgetImage)
+	taps, zoom := 0, true
+	frame := func() *Widget {
+		screen(c, func() {
+			c.LayoutRow([]int{50}, 50)
+			if c.Image(m, Picture{Zoom: zoom, Fit: FitContain}).Submitted() {
+				taps++
+			}
+		})
+		return widgetOfKind(c, WidgetImage)
+	}
+	w := frame()
+	if w == nil || !w.Zoom || taps != 0 {
+		t.Fatalf("widget %+v, %d taps", w, taps)
+	}
+	id := w.ID
+	c.InputAction(id)
+	frame()
+	frame()
+	if taps != 1 {
+		t.Fatalf("%d taps, want 1", taps)
+	}
+	// One on its way when the picture became an ordinary one is lost.
+	zoom = false
+	c.InputAction(id)
+	frame()
+	zoom = true
+	frame()
+	if taps != 1 {
+		t.Fatalf("%d taps, want still 1", taps)
 	}
 }
