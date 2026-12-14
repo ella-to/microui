@@ -281,3 +281,47 @@ func TestToast(t *testing.T) {
 		t.Fatalf("pressing the toast left %q", got)
 	}
 }
+
+func TestFullScreen(t *testing.T) {
+	for name, close := range map[string]func(c *Context, id ID){
+		"by a swipe down":  func(c *Context, id ID) { c.InputGesture(id, ResSwipe(SwipeDown)) },
+		"by going back":    func(c *Context, _ ID) { c.InputBack() },
+		"by Escape":        func(c *Context, _ ID) { c.InputKeyDown(KeyEscape) },
+		"but not sideways": func(c *Context, id ID) { c.InputGesture(id, ResSwipe(SwipeLeft)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := overlayCtx()
+			open := true
+			var inside Rect
+			frame := func() {
+				screen(c, func() {
+					c.Label("behind")
+					if c.BeginFullScreen("photo", &open, Hex(0x000001)).Active() {
+						c.LayoutRow([]int{-1}, -1)
+						inside = c.LayoutNext()
+						c.EndFullScreen()
+					}
+				})
+			}
+			find := func() *Widget {
+				for cmd := range c.Commands() {
+					if w := c.WidgetOf(cmd); w != nil && w.View.Fill == Hex(0x000001) {
+						return w
+					}
+				}
+				return nil
+			}
+			frame()
+			w := find()
+			if w == nil || w.Rect != c.Viewport() || inside != c.Viewport() || w.View.Padding != -1 {
+				t.Fatalf("it shows as %+v, with %v inside", w, inside)
+			}
+			close(c, w.ID)
+			frame()
+			frame()
+			if want := name == "but not sideways"; open != want || (find() != nil) != want {
+				t.Fatalf("open is %v", open)
+			}
+		})
+	}
+}

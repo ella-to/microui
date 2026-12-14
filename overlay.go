@@ -3,7 +3,7 @@ package microui
 import "time"
 
 // This file holds what appears over the rest of the UI: dialogs, sheets,
-// menus and toasts.
+// menus, what fills the screen, and toasts.
 
 // Overlays are above all windows, toasts above all overlays.
 const (
@@ -11,7 +11,7 @@ const (
 	toastZ   = 1 << 21
 )
 
-// overlay is an open dialog, sheet or menu.
+// overlay is an open dialog, sheet, menu, or what fills the screen.
 type overlay struct {
 	kind   overlayKind
 	open   *bool
@@ -25,6 +25,7 @@ const (
 	overlayDialog overlayKind = iota
 	overlaySheet
 	overlayMenu
+	overlayFull
 )
 
 // BeginDialog begins a dialog in the middle of the screen, over everything
@@ -51,7 +52,7 @@ const (
 // It is as tall as its content. The controls can be declared anywhere in the
 // UI, in or out of a window.
 func (c *Context) BeginDialog(name string, open *bool) Result {
-	return c.beginOverlay(overlayDialog, name, open, Rect{})
+	return c.beginOverlay(overlayDialog, name, open, Rect{}, c.Style.Colors[ColorWindowBG])
 }
 
 // EndDialog ends a dialog begun with BeginDialog.
@@ -60,11 +61,31 @@ func (c *Context) EndDialog() { c.endOverlay() }
 // BeginSheet begins a sheet rising from the bottom of the screen. It is like
 // BeginDialog, and can also be dragged down to close it.
 func (c *Context) BeginSheet(name string, open *bool) Result {
-	return c.beginOverlay(overlaySheet, name, open, Rect{})
+	return c.beginOverlay(overlaySheet, name, open, Rect{}, c.Style.Colors[ColorWindowBG])
 }
 
 // EndSheet ends a sheet begun with BeginSheet.
 func (c *Context) EndSheet() { c.endOverlay() }
+
+// BeginFullScreen begins something that covers the whole screen, such as a
+// picture to look at, on a background of fill. It is like BeginDialog, and can
+// also be swiped down to close it.
+//
+// It really is the whole screen, so keep controls in SafeArea. To have it all
+// for one thing, such as an Image that can be zoomed, and the rest over that:
+//
+//	if ctx.BeginFullScreen("photo", &app.open, microui.Hex(0x000000)).Active() {
+//	    ctx.LayoutSetNext(ctx.Viewport(), false)
+//	    ctx.Image(app.photo, microui.Picture{Zoom: true})
+//	    ...
+//	    ctx.EndFullScreen()
+//	}
+func (c *Context) BeginFullScreen(name string, open *bool, fill Color) Result {
+	return c.beginOverlay(overlayFull, name, open, Rect{}, fill)
+}
+
+// EndFullScreen ends what was begun with BeginFullScreen.
+func (c *Context) EndFullScreen() { c.endOverlay() }
 
 // BeginMenu begins a menu beside anchor, which usually is the LastRect of the
 // button that opens it. Fill it with MenuItem, and other controls.
@@ -80,7 +101,7 @@ func (c *Context) EndSheet() { c.endOverlay() }
 func (c *Context) BeginMenu(name string, open *bool, anchor Rect) Result {
 	anchor.X -= c.widgetShift.X
 	anchor.Y -= c.widgetShift.Y
-	return c.beginOverlay(overlayMenu, name, open, anchor)
+	return c.beginOverlay(overlayMenu, name, open, anchor, c.Style.Colors[ColorWindowBG])
 }
 
 // EndMenu ends a menu begun with BeginMenu.
@@ -97,7 +118,7 @@ func (c *Context) MenuItem(label string, icon Icon) Result {
 	return res
 }
 
-func (c *Context) beginOverlay(kind overlayKind, name string, open *bool, anchor Rect) Result {
+func (c *Context) beginOverlay(kind overlayKind, name string, open *bool, anchor Rect, fill Color) Result {
 	root := hashString(c.idSeed(), name)
 	if !*open || c.covered {
 		return 0
@@ -114,14 +135,18 @@ func (c *Context) beginOverlay(kind overlayKind, name string, open *bool, anchor
 	// It goes where it would if it were as tall as last frame; endOverlay puts
 	// that right if it is not.
 	r := c.overlayRect(kind, anchor, max(last.H-c.sheetExtra(kind), 0))
-	r.H = 0
+	if kind != overlayFull {
+		r.H = 0 // what is in it decides
+	}
 
 	// The scrim: dims what is behind, and closes the overlay when pressed.
 	dim := Color{A: 140}
 	if kind == overlayMenu {
 		dim = Color{}
 	}
-	if native {
+	if kind == overlayFull {
+		// Nothing behind it is to be seen.
+	} else if native {
 		scrim := View{Fill: dim, Padding: -1, Pressable: true, Label: "Dismiss", Motion: Motion{Enter: Fade, Exit: Fade}}
 		if c.beginView(c.GetID("!scrim"), full, &scrim).Submitted() {
 			*open = false
@@ -135,7 +160,7 @@ func (c *Context) beginOverlay(kind overlayKind, name string, open *bool, anchor
 	}
 
 	st := c.Style
-	v := View{Fill: st.Colors[ColorWindowBG], Border: st.Colors[ColorBorder], Radius: st.Radius, Shadow: 24, Role: RoleDialog}
+	v := View{Fill: fill, Border: st.Colors[ColorBorder], Radius: st.Radius, Shadow: 24, Role: RoleDialog}
 	switch kind {
 	case overlayDialog:
 		v.Radius += st.Radius / 2
@@ -149,6 +174,9 @@ func (c *Context) beginOverlay(kind overlayKind, name string, open *bool, anchor
 		v.Padding = max(st.Padding/3, 1)
 		v.Shadow = 16
 		v.Motion = Motion{Enter: Fade | Zoom, Exit: Fade, Duration: 150 * time.Millisecond}
+	case overlayFull:
+		v = View{Fill: fill, Padding: -1, Swipe: SwipeDown, Role: RoleDialog}
+		v.Motion = Motion{Enter: Fade | Zoom, Exit: Fade, Duration: 200 * time.Millisecond}
 	}
 	if c.beginView(card, r, &v).Swiped(SwipeDown) {
 		*open = false
@@ -196,6 +224,8 @@ func (c *Context) overlayRect(kind overlayKind, anchor Rect, h int) Rect {
 		return safe.X + (safe.W-width)/2, width
 	}
 	switch kind {
+	case overlayFull:
+		return c.viewport
 	case overlaySheet:
 		x, w := center(safe.W, st.Size.X*6)
 		return Rect{X: x, Y: max(safe.Y+safe.H-h, safe.Y), W: w, H: h + c.sheetExtra(kind)}
