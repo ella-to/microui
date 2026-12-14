@@ -35,10 +35,19 @@ func TestPhotos(t *testing.T) {
 	}
 	frame()
 	frame()
-	if s := click(45, 10); a.open != a.photos[1] || !strings.Contains(s, "Reef · 720×960") {
-		t.Fatalf("pressing the second photo opened %v:\n%s", a.open, s)
+	if s := click(45, 10); !a.open || a.photo != a.photos[1] || !strings.Contains(s, "Reef · 720×960") {
+		t.Fatalf("pressing the second photo opened %v:\n%s", a.photo, s)
 	}
-	if s := click(2, 1); a.open != nil || strings.Contains(s, "720×960") {
+	if s := click(2, 1); a.open || strings.Contains(s, "720×960") {
 		t.Fatalf("the photo is still there:\n%s", s)
+	}
+	click(10, 10)
+	if !a.open || a.photo != a.photos[0] {
+		t.Fatal("the first photo did not open")
+	}
+	ctx.InputBack()
+	frame()
+	if a.open {
+		t.Fatal("going back does not close it")
 	}
 }

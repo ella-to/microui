@@ -703,10 +703,22 @@ if ctx.Image(a.photo, microui.Picture{Zoom: true, Label: "The beach"}).Submitted
 
 People can then pinch it, tap or click it twice, and drag it about; with a mouse,
 the wheel zooms while Ctrl is held. The platform does all of that by itself. Until
-the picture is zoomed, drags go to whatever it is in, so you can put it in a view
-with `Swipe: microui.SwipeDown` to have it put away that way.
-[`photos`](examples/native/photos/main.go) does this with pictures that fill the
-screen. In a terminal, `Zoom` does nothing.
+the picture is zoomed, drags go to whatever it is in: a list still scrolls, and a
+view can be swiped. In a terminal, `Zoom` does nothing.
+
+It's best with the whole screen to itself, which is what `BeginFullScreen` is for.
+It works like a dialog, and a swipe down closes it too:
+
+```go
+if ctx.BeginFullScreen("photo", &a.open, microui.Hex(0x000000)).Active() {
+	ctx.LayoutSetNext(ctx.Viewport(), false)
+	ctx.Image(a.photo, microui.Picture{Zoom: true, Label: "The beach"})
+	ctx.EndFullScreen()
+}
+```
+
+[`photos`](examples/native/photos/main.go) is a small app that does this, with a
+bar over the picture.
 
 There are more than forty icons built in, all called `microui.Icon…`. Use them by
 themselves or in buttons:

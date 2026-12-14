@@ -30,7 +30,8 @@ type photo struct {
 type app struct {
 	nav    microui.Router
 	photos []*photo
-	open   *photo // the one that fills the screen
+	photo  *photo // the one pressed last
+	open   bool   // it fills the screen
 	bare   bool   // and nothing is around it
 }
 
@@ -78,10 +79,8 @@ func (a *app) ui(ctx *microui.Context) {
 		ctx.BeginBody("photos", 0)
 		a.grid(ctx)
 		ctx.EndBody()
-		if a.open != nil {
-			a.viewer(ctx)
-		}
 	})
+	a.viewer(ctx)
 }
 
 func (a *app) grid(ctx *microui.Context) {
@@ -92,7 +91,7 @@ func (a *app) grid(ctx *microui.Context) {
 			if ctx.BeginView(p.title, microui.View{
 				Padding: -1, Radius: ctx.Style.Radius, Clip: true, Pressable: true, Label: p.title,
 			}).Submitted() {
-				a.open, a.bare = p, false
+				a.photo, a.open, a.bare = p, true, false
 			}
 			ctx.LayoutRow([]int{-1}, -1)
 			ctx.Image(p.image, microui.Picture{})
@@ -103,29 +102,19 @@ func (a *app) grid(ctx *microui.Context) {
 
 // viewer shows the open photo over everything else.
 func (a *app) viewer(ctx *microui.Context) {
-	p := a.open
-	white := microui.Hex(0xffffff)
-	ctx.LayoutSetNext(ctx.Viewport(), false)
-	res := ctx.BeginView("viewer", microui.View{
-		Fill:    microui.Hex(0x000000),
-		Padding: -1,
-		// The picture has the drags to itself while it is zoomed.
-		Swipe:  microui.SwipeDown,
-		Motion: microui.Motion{Enter: microui.Fade | microui.Zoom, Exit: microui.Fade},
-		Role:   microui.RoleDialog,
-		Label:  p.title,
-	})
+	p := a.photo
+	// A swipe down, Escape and Android's back button close it. The picture has
+	// the drags to itself while it is zoomed.
+	if !ctx.BeginFullScreen("viewer", &a.open, microui.Hex(0x000000)).Active() {
+		return
+	}
 	ctx.LayoutSetNext(ctx.Viewport(), false)
 	if ctx.Image(p.image, microui.Picture{Zoom: true, Label: p.title}).Submitted() {
 		a.bare = !a.bare
 	}
-	if res.Swiped(microui.SwipeDown) {
-		a.open = nil
-	}
-
 	if !a.bare {
 		ink := ctx.Style.Colors[microui.ColorText]
-		ctx.Style.Colors[microui.ColorText] = white
+		ctx.Style.Colors[microui.ColorText] = microui.Hex(0xffffff)
 		safe, unit := ctx.SafeArea(), ctx.Style.Size.Y+2*ctx.Style.Padding
 		ctx.LayoutSetNext(microui.Rect{X: safe.X, Y: safe.Y, W: safe.W, H: unit}, false)
 		ctx.BeginView("bar", microui.View{
@@ -134,7 +123,7 @@ func (a *app) viewer(ctx *microui.Context) {
 		})
 		ctx.LayoutRow([]int{unit, microui.Fr(1), unit}, unit)
 		if ctx.ButtonEx("", microui.IconClose, microui.OptAlignCenter|microui.OptNoFrame).Submitted() {
-			a.open = nil
+			a.open = false
 		}
 		size := p.image.Size()
 		ctx.LabelEx(p.title+" · "+strconv.Itoa(size.X)+"×"+strconv.Itoa(size.Y), microui.OptAlignCenter)
@@ -150,7 +139,7 @@ func (a *app) viewer(ctx *microui.Context) {
 		ctx.EndView()
 		ctx.Style.Colors[microui.ColorText] = ink
 	}
-	ctx.EndView()
+	ctx.EndFullScreen()
 }
 
 func main() {
