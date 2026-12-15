@@ -55,7 +55,7 @@ globalThis.microuiHost = function () {
 .mui-p { cursor: pointer; }
 .mui-p:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
 .mui-p:active:not(.mui-moving, :has(.mui-b:active, .mui-p:active, .mui-moving)) { opacity: .7; }
-.mui-f { display: block; resize: none; -webkit-user-select: text; user-select: text; }
+.mui-f { display: block; resize: none; scrollbar-width: thin; scrollbar-color: #8888 transparent; -webkit-user-select: text; user-select: text; }
 .mui-f.themed { -webkit-appearance: none; appearance: none; outline: none;
   border: 0 solid var(--border); background: var(--fill); color: var(--ink);
   caret-color: var(--accent); transition: background-color .12s, box-shadow .12s; }
@@ -282,7 +282,6 @@ globalThis.microuiHost = function () {
     f.classList.toggle("themed", themed);
     f.classList.toggle("dim", themed && f.disabled);
     f.style.textAlign = st & CENTER ? "center" : st & RIGHT ? "right" : "";
-    f.style.padding = !themed ? "" : v.kind === AREA ? px(v.pad) : `0 ${v.pad}px`;
     f.style.font = themed && v.font ? v.font.css : "";
     if (v.kind === AREA) f.style.lineHeight = "1.375";
     shape(v);
@@ -345,6 +344,12 @@ globalThis.microuiHost = function () {
     const s = v.el.style, themed = v.themed !== false;
     s.borderRadius = themed ? px(v.radius || 0) : "";
     s.borderWidth = themed && v.bordered ? "1px" : "";
+    if (!isField(v)) return;
+    // The padding is from the field's edge: the border is in it. Otherwise
+    // the lines of a text area just as tall as they are have 2px too little
+    // room, and it gets a scrollbar.
+    const pad = Math.max((v.pad || 0) - (v.bordered ? 1 : 0), 0);
+    s.padding = !themed ? "" : v.kind === AREA ? px(pad) : `0 ${pad}px`;
   }
 
   // ---- views with an appearance ---------------------------------------------
@@ -941,7 +946,7 @@ globalThis.microuiHost = function () {
         if (v.el.scrollLeft !== x) v.el.scrollLeft = x;
         if (v.el.scrollTop !== y) v.el.scrollTop = y;
       }
-      if (m & 2048) v.pad = i32();
+      if (m & 2048) { v.pad = i32(); if (isField(v)) shape(v); }
       if (m & 4096) {
         const s = str();
         if (v.kind === IMAGE) v.el.alt = s;
