@@ -283,6 +283,9 @@ func (n *Native) DrawWidget(w *microui.Widget) {
 		n.scene.Control(w, n.font(w.Font).id)
 		return
 	}
+	if showView3D != nil && showView3D(n, w) {
+		return
+	}
 	if id := w.Image.ID(); w.Image.URL() == "" && !n.images[id] {
 		n.images[id] = true
 		n.host.DefineImage(id, w.Image.Data())

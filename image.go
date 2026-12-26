@@ -26,6 +26,12 @@ func NewImage(data []byte) (*Image, error) {
 	return &Image{id: lastImage.Add(1), data: data, size: size}, nil
 }
 
+// LiveImage returns an image without a picture: the renderer shows something
+// of its own in its place, such as a renderer.View3D.
+func LiveImage() *Image {
+	return &Image{id: lastImage.Add(1), size: Vec2{X: 1, Y: 1}}
+}
+
 // imageSize reads how large the image in a PNG, JPEG or GIF file is from its
 // header. Only that is needed, and the image package's decoders would add
 // hundreds of kilobytes to every program, which matters on the web.

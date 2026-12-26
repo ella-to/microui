@@ -86,6 +86,8 @@ func TestWindow(t *testing.T) {
 	if len(choices) < 3 {
 		t.Error("graphics APIs:", choices)
 	}
+	cube := renderer.Cube([6]microui.Color{microui.Hex(0xff0000), microui.Hex(0x00ff00), microui.Hex(0x0000ff), microui.Hex(0xffff00), microui.Hex(0x00ffff), microui.Hex(0xff00ff)})
+	view := renderer.NewView3D()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
@@ -127,6 +129,8 @@ func TestWindow(t *testing.T) {
 		c.Slider(&v, 0, 1)
 		c.DatePicker(&date)
 		c.LayoutRow([]int{microui.Fr(1), microui.Fr(1)}, 160)
+		view.Models = []renderer.Model{{Mesh: cube, At: renderer.Transform{}.Turn(renderer.Vec3{1, 2, 0}, float64(frame*3))}}
+		view.Show(c)
 		c.BeginView("turned", microui.View{Fill: microui.Hex(0x336699), Radius: 20, Shadow: 16, Turn: float32(frame), Fade: 0.3, Clip: true})
 		c.Label("Turned")
 		c.EndView()
