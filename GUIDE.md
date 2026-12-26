@@ -258,6 +258,15 @@ and a Java development kit. Connect a phone or start an emulator, and then:
 go run ella.to/microui/cmd/microui run android .
 ```
 
+**In a window on your computer:**
+
+```sh
+go run ella.to/microui/cmd/microui run desktop .
+```
+
+On Windows that needs nothing more. On macOS and Linux it takes
+[a little setup](docs/desktop.md#what-you-need).
+
 ![The shopping list on an iPhone, on Android and in a browser](docs/images/shopping.png)
 
 To choose the name under the icon, add `-name Shopping` just before the dot. To
@@ -753,7 +762,7 @@ ctx.Label("That doesn't look like an email address")
 ctx.Style.Colors[microui.ColorText] = old
 ```
 
-**Bigger text.** Fonts work on phones and the web:
+**Bigger text.** Fonts work everywhere but in a terminal:
 
 ```go
 ctx.Style.Font = renderer.Font{Size: 28, Weight: 700}

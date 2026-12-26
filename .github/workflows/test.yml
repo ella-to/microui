@@ -54,12 +54,15 @@ jobs:
           xvfb-run -a go test -race -tags desktop ./renderer/...
           xvfb-run -a go test -tags desktop -v ./renderer/internal/smoke
 
+      - name: Package an app
+        run: go run ./cmd/microui build desktop ./examples/native/cube
       - uses: actions/upload-artifact@v5
-        if: failure()
+        if: always()
         with:
           name: ${{ matrix.os }}
-          path: pictures
-          if-no-files-found: ignore
+          path: |
+            build/desktop
+            pictures
 
   build:
     runs-on: ubuntu-latest

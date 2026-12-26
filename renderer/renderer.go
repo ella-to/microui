@@ -5,8 +5,8 @@
 // that command list into calls on a small Renderer interface, so the same UI
 // code runs unchanged on any backend — a terminal, a GPU canvas, a web canvas,
 // and so on. Swapping the engine is swapping the Driver. New picks the one for
-// the platform the program was built for: the terminal on a desktop, native
-// widgets on iOS, Android and the web.
+// the platform the program was built for: native widgets on iOS, Android and the
+// web, and on a desktop the terminal, or a window if built with -tags desktop.
 //
 // The flow is:
 //
@@ -30,7 +30,7 @@
 // renderer.go holds what all backends share. terminal*.go is the terminal
 // backend. native*.go is the native backend: native.go is common to its
 // platforms and native_<platform>.go picks the host from internal/ that talks
-// to UIKit, Android or the DOM.
+// to UIKit, Android, the DOM or a desktop. view3d.go shows 3D models on any.
 package renderer
 
 import (

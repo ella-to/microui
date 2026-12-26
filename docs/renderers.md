@@ -1,6 +1,6 @@
 # Making microui draw somewhere new
 
-microui already runs on iOS, Android, the web and in terminals. This page is for
+microui already runs on iOS, Android, the web, desktops and in terminals. This page is for
 taking it somewhere else: into a game, onto an e-ink display, into a PDF. If
 you only want to build an app, you want [the guide](../GUIDE.md).
 
@@ -182,6 +182,7 @@ is the terminal, `native.go` is common to the native platforms, and
 | `internal/ios` | Objective-C and cgo |
 | `internal/android` | Java, C (JNI) and cgo |
 | `internal/web` | JavaScript and `syscall/js` |
+| `internal/desk` | what desktops share, with `gtk`, `win` and `mac` below it: see [desktop.md](desktop.md) |
 
 ## Keeping it fast
 
