@@ -26,8 +26,9 @@ func Text(t *testing.T, p desk.Platform) {
 	if i, w := p.TextWidth(mono, "iiiiiiii"), p.TextWidth(mono, "WWWWWWWW"); math.Abs(i-w) > 0.5 {
 		t.Error("monospace is not:", i, w)
 	}
-	if a, b := p.TextWidth(normal, "Hello, World"), p.TextWidth(large, "Hello, World"); math.Abs(a*2-b) > b*0.05 {
-		t.Error("twice as large is not twice as wide:", a, b)
+	// Not exactly twice: macOS's font is spaced closer when it is large.
+	if a, b := p.TextWidth(normal, "Hello, World"), p.TextWidth(large, "Hello, World"); math.Abs(a*2-b) > b*0.12 {
+		t.Error("twice as large is not about twice as wide:", a, b)
 	}
 	if a, b := p.TextWidth(normal, "a"), p.TextWidth(normal, "a  "); b < a+4 {
 		t.Error("spaces at the end are not counted:", a, b)
