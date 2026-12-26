@@ -3,8 +3,10 @@
 // The renderer decides what the screen holds and encodes changes to it (see
 // package scene); a Host owns the platform's views, applies those changes and
 // reports events. There is one per platform: internal/ios, internal/android
-// and internal/web.
+// and internal/web. Desktops share one, internal/desk.
 package host
+
+import "ella.to/microui/renderer/internal/gpu"
 
 // Host is a platform's native UI.
 //
@@ -40,6 +42,28 @@ type Host interface {
 	Stop()
 }
 
+// Surfacer is a Host that can show 3D models where there is an image.
+type Surfacer interface {
+	// SetSurface sets what is shown in place of the image id.
+	SetSurface(id int32, s Surface)
+}
+
+// Surface is 3D models, as seen by a camera.
+type Surface struct {
+	Background  [4]float32 // premultiplied
+	Eye, Target [3]float32
+	FOV         float32     // from bottom to top, in degrees
+	Models      []gpu.Model // only Mesh and World are set
+}
+
+// Switcher is a Host that can draw with one of several graphics APIs.
+type Switcher interface {
+	// Graphics returns the name of the one in use, and those of all.
+	Graphics() (now string, all []string)
+	// SetGraphics switches to another. If that fails, nothing changes.
+	SetGraphics(name string) error
+}
+
 // Handler receives a Host's callbacks, always on the UI thread.
 type Handler interface {
 	Event(Event)
@@ -71,7 +95,8 @@ const (
 	// Scroll: the scroll container in Slot moved to offset (A, B).
 	Scroll
 	// Move, Down, Up: the pointer, at (A, B). C is 1 for touch, which unlike
-	// a mouse does not hover.
+	// a mouse does not hover. D is the microui.MouseButton, or 0 for the left
+	// one.
 	Move
 	Down
 	Up
@@ -108,6 +133,11 @@ const (
 	Pull
 	// Dismiss: the user tapped where there is nothing.
 	Dismiss
+	// Key: the microui.Key A went down if B is 1, and otherwise up. Only sent
+	// by platforms with a keyboard, while no text field has the focus.
+	Key
+	// Type: Text was typed, likewise.
+	Type
 )
 
 // Event is something that happened on the platform, in layout units.

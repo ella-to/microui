@@ -36,6 +36,10 @@ var DefaultFont = Font{Size: 16, Weight: 400}
 // app. Everything
 // else a UI draws becomes plain native views.
 //
+// On macOS, Windows and Linux, in programs built with the tag "desktop", it
+// is a window. All that is in it is drawn with a graphics API, and behaves
+// alike on each: see Window.
+//
 // Frames run on the UI thread, at the display's refresh rate, only while
 // something is changing: after input, during an animation (a frame that
 // differs from the last is followed by another), after RequestFrame and after
@@ -320,6 +324,7 @@ type nativeEvent struct {
 	x, y  int
 	text  string
 	value float32
+	btn   microui.MouseButton
 }
 
 // Poll feeds pending input to ctx. microui sees input once per frame, so it
@@ -350,10 +355,10 @@ loop:
 		case host.Move:
 			ctx.InputMouseMove(e.x, e.y)
 		case host.Down:
-			ctx.InputMouseDown(e.x, e.y, microui.MouseLeft)
+			ctx.InputMouseDown(e.x, e.y, e.btn)
 			break loop
 		case host.Up:
-			ctx.InputMouseUp(e.x, e.y, microui.MouseLeft)
+			ctx.InputMouseUp(e.x, e.y, e.btn)
 			break loop
 		case host.Action:
 			ctx.InputMouseMove(e.x, e.y) // where a popup it opens belongs
@@ -368,6 +373,16 @@ loop:
 			break loop
 		case host.Dismiss:
 			ctx.InputDismiss()
+		case host.Key:
+			if e.y != 0 {
+				ctx.InputKeyDown(microui.Key(e.x))
+			} else {
+				ctx.InputKeyUp(microui.Key(e.x))
+			}
+			break loop
+		case host.Type:
+			ctx.InputText(e.text)
+			break loop
 		case host.Drag:
 			ctx.InputDrag(e.id, microui.DragPhase(e.value), e.x, e.y)
 			break loop
@@ -426,7 +441,7 @@ func (n *Native) back() bool {
 func (n *Native) event(e host.Event) {
 	x, y := int(math.Floor(float64(e.A))), int(math.Floor(float64(e.B)))
 	touch := e.C != 0
-	ev := nativeEvent{kind: e.Kind, slot: e.Slot, x: x, y: y}
+	ev := nativeEvent{kind: e.Kind, slot: e.Slot, x: x, y: y, btn: microui.MouseLeft}
 	var step nativeEvent
 	// A finger leaves nothing hovered behind.
 	away := nativeEvent{kind: host.Move, x: -1 << 20, y: -1 << 20}
@@ -549,13 +564,24 @@ func (n *Native) event(e host.Event) {
 		} else {
 			n.queue = append(n.queue, ev)
 		}
+	case host.Key:
+		n.queue = append(n.queue, ev)
+	case host.Type:
+		ev.text = e.Text
+		n.queue = append(n.queue, ev)
 	case host.Down:
+		if b := microui.MouseButton(e.D); b != 0 {
+			ev.btn = b
+		}
 		// A control must be hovered before it can be pressed, which takes two
 		// frames: one to find the window under the pointer, one the control.
 		hover := ev
 		hover.kind = host.Move
 		n.queue = append(n.queue, hover, step, step, ev)
 	case host.Up:
+		if b := microui.MouseButton(e.D); b != 0 {
+			ev.btn = b
+		}
 		n.queue = append(n.queue, ev)
 		if touch {
 			n.queue = append(n.queue, step, away)

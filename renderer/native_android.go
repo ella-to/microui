@@ -8,3 +8,6 @@ func NewNative() (*Native, error) { return newNative(android.New()), nil }
 
 // New returns the driver for this platform: NewNative.
 func New() (Driver, error) { return NewNative() }
+
+// NewWindow is NewNative: there is no window to configure.
+func NewWindow(Window) (*Native, error) { return NewNative() }
