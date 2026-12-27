@@ -466,6 +466,10 @@ void *muiGLView(void) {
     NSOpenGLPixelFormatAttribute a[] = {NSOpenGLPFAOpenGLProfile, NSOpenGLProfileVersion4_1Core, NSOpenGLPFADoubleBuffer,
                                         NSOpenGLPFAColorSize, 24, NSOpenGLPFAAlphaSize, 8, NSOpenGLPFAAccelerated, 0};
     NSOpenGLPixelFormat *f = [[NSOpenGLPixelFormat alloc] initWithAttributes:a];
+    if (!f) { // no graphics card, as on a virtual machine
+      a[sizeof a / sizeof *a - 2] = 0;
+      f = [[NSOpenGLPixelFormat alloc] initWithAttributes:a];
+    }
     NSOpenGLContext *gl = f ? [[NSOpenGLContext alloc] initWithFormat:f shareContext:nil] : nil;
     if (!gl) return NULL;
     MUICanvas *c = canvas(NO);

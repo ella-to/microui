@@ -1,7 +1,9 @@
 package desktest
 
 import (
+	"fmt"
 	"math"
+	"sync/atomic"
 	"testing"
 
 	"ella.to/microui"
@@ -128,13 +130,17 @@ func Text(t *testing.T, p desk.Platform) {
 	}
 }
 
+var registered atomic.Int32
+
 // Fonts checks that a font registered from a file is used. data is that of a
 // font with an unusual width.
 func Fonts(t *testing.T, p desk.Platform, data []byte) {
-	p.DefineFont(110, host.Font{Family: "My Own", Size: 40, Weight: 400})
+	// A name of its own each time: a font stays for as long as the program.
+	family := fmt.Sprint("My Own ", registered.Add(1))
+	p.DefineFont(110, host.Font{Family: family, Size: 40, Weight: 400})
 	before := p.TextWidth(110, "iiiiiiii")
-	p.RegisterFont("My Own", data)
-	p.DefineFont(110, host.Font{Family: "My Own", Size: 40, Weight: 400})
+	p.RegisterFont(family, data)
+	p.DefineFont(110, host.Font{Family: family, Size: 40, Weight: 400})
 	after := p.TextWidth(110, "iiiiiiii")
 	wide := p.TextWidth(110, "WWWWWWWW")
 	if math.Abs(after-wide) > 0.5 || math.Abs(before-after) < 1 {

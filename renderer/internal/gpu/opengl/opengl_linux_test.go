@@ -3,18 +3,17 @@
 package opengl
 
 import (
-	"runtime"
 	"testing"
 	"unsafe"
 
-	"ella.to/microui/renderer/internal/gpu"
 	"ella.to/microui/renderer/internal/gpu/ffi"
-	"ella.to/microui/renderer/internal/gpu/gputest"
 )
+
+var kinds = []string{"opengl", "opengl-es"}
 
 // context makes an OpenGL context without a window, with EGL, and returns
 // how to look up functions in it.
-func context(t *testing.T, es bool) func(string) uintptr {
+func context(t *testing.T, kind string) func(string) uintptr {
 	lib, err := ffi.Open("libEGL.so.1")
 	if err != nil {
 		t.Skip(err)
@@ -29,7 +28,7 @@ func context(t *testing.T, es bool) func(string) uintptr {
 		t.Skip("no EGL display")
 	}
 	api, bit, version := uintptr(0x30A2), int32(8), []int32{0x3098, 3, 0x30FB, 3, 0x30FD, 1, 0x3038} // core profile 3.3
-	if es {
+	if kind == "opengl-es" {
 		api, bit, version = 0x30A0, 0x40, []int32{0x3098, 3, 0x3038}
 	}
 	ffi.Call(sym("eglBindAPI"), api)
@@ -50,46 +49,4 @@ func context(t *testing.T, es bool) func(string) uintptr {
 		ffi.Call(sym("eglDestroyContext"), d, c)
 	})
 	return ptr
-}
-
-func TestDraw(t *testing.T) {
-	for _, api := range []string{"opengl", "opengl-es"} {
-		t.Run(api, func(t *testing.T) {
-			runtime.LockOSThread()
-			defer runtime.UnlockOSThread()
-			lookup := context(t, api == "opengl-es")
-			b, err := New(lookup)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer b.Close()
-			t.Log(b.Version())
-			gl := &b.gl
-
-			// Something to take the place of a window.
-			tex, fbo := b.texture(gputest.W, gputest.H, nil), gen(gl.GenFramebuffers)
-			ffi.Call(gl.BindFramebuffer, glFramebuffer, uintptr(fbo))
-			ffi.Call(gl.FramebufferTexture2D, glFramebuffer, glColorAttachment0, glTexture2D, uintptr(tex), 0)
-
-			f := gputest.Frame()
-			got := &gpu.Pixels{W: gputest.W, H: gputest.H, Pix: make([]byte, gputest.W*gputest.H*4)}
-			for range 3 { // the second time, everything is there already
-				ffi.Call(gl.BindFramebuffer, glFramebuffer, uintptr(fbo))
-				if err := b.Draw(f); err != nil {
-					t.Fatal(err)
-				}
-			}
-			ffi.Call(lookup("glReadPixels"), 0, 0, gputest.W, gputest.H, glRGBA, glUnsignedByte, uintptr(unsafe.Pointer(&got.Pix[0])))
-			// A window's rows go from the bottom up.
-			row := gputest.W * 4
-			for y := range gputest.H / 2 {
-				a, z := got.Pix[y*row:(y+1)*row], got.Pix[(gputest.H-1-y)*row:(gputest.H-y)*row]
-				for i := range a {
-					a[i], z[i] = z[i], a[i]
-				}
-			}
-			want, _ := new(gpu.Software).Render(f)
-			gputest.Compare(t, api, got, want)
-		})
-	}
 }
