@@ -169,6 +169,7 @@ There are also examples made for the terminal. Run these with
 
 If you want to go deeper:
 
+- [Build an app, chapter by chapter](how-to/README.md): a short book with many pictures
 - [Windows on macOS, Windows and Linux](docs/desktop.md), and 3D
 - [How the terminal version works](docs/terminal.md)
 - [Making microui draw somewhere new](docs/renderers.md), such as in a game

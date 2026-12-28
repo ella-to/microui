@@ -73,7 +73,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Web
-        run: GOOS=js GOARCH=wasm go build ./renderer ./examples/native/...
+        run: GOOS=js GOARCH=wasm go build ./renderer ./examples/native/... ./how-to/code/...
       - name: Windows, from Linux
         run: |
           for arch in amd64 arm64 386; do

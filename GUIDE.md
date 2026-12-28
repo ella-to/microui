@@ -7,6 +7,10 @@ read it in any order.
 
 You should know a little Go. You don't need to have built an app before.
 
+Want to go further, with themes, animation, controls of your own and every
+screen size? [Build an app with microui](how-to/README.md) does all that in
+seventeen short chapters.
+
 **Build a shopping list**
 
 1. [Put something on the screen](#1-put-something-on-the-screen)
