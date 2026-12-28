@@ -19,7 +19,7 @@ func (a *app) today(ctx *microui.Context) {
 	}
 }
 
-// card is a habit. Press the circle to count one more.
+// card shows one habit. Press the round button to count one more.
 func card(ctx *microui.Context, h *habit) {
 	u := unit(ctx)
 	ctx.LayoutRow([]int{-1}, 1)
@@ -36,7 +36,7 @@ func card(ctx *microui.Context, h *habit) {
 	ctx.EndView()
 }
 
-// check is the circle: a view that can be pressed.
+// check shows the round button.
 func check(ctx *microui.Context, h *habit) microui.Result {
 	u := unit(ctx)
 	v := microui.View{

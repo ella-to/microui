@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// idea thinks of a habit. It takes a while, as asking a server would.
+// idea returns an idea after a second, as if it had asked a server.
 var idea = func() string {
 	time.Sleep(1200 * time.Millisecond)
 	ideas := []string{
@@ -15,7 +15,7 @@ var idea = func() string {
 	return ideas[rand.IntN(len(ideas))]
 }
 
-// think asks for an idea, and carries on.
+// think asks for an idea in the background.
 func (a *app) think() {
 	a.thinking = true
 	go func() {
@@ -24,7 +24,7 @@ func (a *app) think() {
 	}()
 }
 
-// thought picks up the idea, if it is there.
+// thought takes the idea out of the channel, if there is one.
 func (a *app) thought() {
 	select {
 	case name := <-a.ideas:

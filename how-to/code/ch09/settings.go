@@ -24,7 +24,7 @@ func (a *app) settingsTab(ctx *microui.Context) {
 	ctx.Switch("Larger text", &l.large)
 }
 
-// swatch shows a theme by its accent. It reports whether it was pressed.
+// swatch shows the color of a theme. It reports whether it was pressed.
 func swatch(ctx *microui.Context, t theme, on bool) bool {
 	v := microui.View{
 		Fill: t.accent, Radius: t.radius, Padding: -1,

@@ -6,8 +6,8 @@ import (
 	"slices"
 )
 
-// saved is a habit as it is written down. Icons and colors are kept as where
-// they are in our lists: what is behind them may differ from build to build.
+// saved is a habit in the file. For the icon and the color, it has their index
+// in our lists.
 type saved struct {
 	ID, Name    string
 	Icon, Color int
@@ -22,7 +22,7 @@ func pack(habits []*habit) []byte {
 	}
 	data, err := json.Marshal(out)
 	if err != nil {
-		panic(err) // there is nothing in it that could fail
+		panic(err) // this can't happen with this data
 	}
 	return data
 }
@@ -46,11 +46,11 @@ func unpack(data []byte) ([]*habit, error) {
 	return habits, nil
 }
 
-// load is called once, before there is a window.
+// load reads the saved habits. It is called once, at the start.
 func (a *app) load() {
 	data, err := read()
 	if err != nil || len(data) == 0 {
-		return // the first time, or there is nowhere to keep things
+		return // the first start, or nothing can be saved here
 	}
 	habits, err := unpack(data)
 	if err != nil {
@@ -60,8 +60,8 @@ func (a *app) load() {
 	a.habits, a.written = habits, data
 }
 
-// save writes the habits down if they have changed. It is called in every
-// frame, and does not wait: the writing is done elsewhere.
+// save saves the habits in the background if they have changed. ui calls it
+// every time.
 func (a *app) save() {
 	select {
 	case err := <-a.wrote:
@@ -75,13 +75,13 @@ func (a *app) save() {
 		return
 	}
 	a.dirty = false
-	data := pack(a.habits) // now, as only this goroutine may look at them
+	data := pack(a.habits) // before the goroutine starts
 	if slices.Equal(data, a.written) {
 		return
 	}
 	a.written, a.writing = data, true
 	go func() {
 		a.wrote <- a.keep(data)
-		a.wake() // so that what has changed meanwhile is saved as well
+		a.wake() // run ui again, in case something changed meanwhile
 	}()
 }

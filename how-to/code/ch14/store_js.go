@@ -5,13 +5,12 @@ import (
 	"syscall/js"
 )
 
-// A browser has no files, but it remembers strings.
+// A browser has no files, but it has localStorage.
 
-const key = "daybook"
+const key = "habits"
 
-// storage returns localStorage. Some browsers refuse it, in private windows for
-// instance, by throwing. Go makes a panic of that, which can be recovered from,
-// but only if it happens in a Call: hence this detour.
+// storage returns localStorage. Some browsers don't allow it and throw an
+// exception. Go can only recover from that if it happens in a Call.
 func storage() js.Value {
 	return js.Global().Get("Reflect").Call("get", js.Global(), "localStorage")
 }
@@ -31,7 +30,7 @@ func write(data []byte) (err error) {
 	return nil
 }
 
-// refused makes an error of a panic.
+// refused turns a panic into an error.
 func refused(err *error) {
 	if e := recover(); e != nil {
 		*err = fmt.Errorf("localStorage: %v", e)

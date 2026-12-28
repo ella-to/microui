@@ -1,4 +1,4 @@
-// Chapter 3: several habits, each with buttons that say the same.
+// Chapter 3: a list of habits.
 package main
 
 import (
@@ -33,7 +33,7 @@ func (a *app) ui(ctx *microui.Context) {
 	defer ctx.EndScreen()
 
 	ctx.LayoutRow([]int{-1}, 0)
-	ctx.Label("Daybook")
+	ctx.Label("My Habits")
 
 	for _, h := range a.habits {
 		ctx.PushID(h.name)

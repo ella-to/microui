@@ -3,7 +3,7 @@ package main
 import "ella.to/microui"
 
 type habit struct {
-	id         string // stays the same, whatever it is called
+	id         string // never changes, even if the name does
 	name       string
 	icon       microui.Icon
 	color      microui.Color
@@ -12,7 +12,7 @@ type habit struct {
 
 func (h *habit) complete() bool { return h.done >= h.goal }
 
-// tap counts one more, and after the last starts over.
+// tap counts one more. If the goal was already reached, it goes back to 0.
 func (h *habit) tap() {
 	if h.complete() {
 		h.done = 0

@@ -7,12 +7,10 @@ import (
 	"ella.to/microui/renderer"
 )
 
-// open returns what to draw with: a window of our size where there are
-// windows, the whole screen of a phone or a browser's page, or else the
-// terminal.
+// open opens a window. In a terminal there is none, so it opens the terminal.
 func open() (renderer.Driver, error) {
 	n, err := renderer.NewWindow(renderer.Window{
-		Title: "Daybook", Width: 960, Height: 720, MinWidth: 320, MinHeight: 480,
+		Title: "My Habits", Width: 960, Height: 720, MinWidth: 320, MinHeight: 480,
 	})
 	if err == nil {
 		return n, nil
@@ -20,14 +18,13 @@ func open() (renderer.Driver, error) {
 	return renderer.New()
 }
 
-// inText reports whether all there is are characters: in a terminal.
+// inText reports whether the app runs in a terminal.
 func inText(ctx *microui.Context) bool { return !ctx.Widgets.Has(microui.WidgetView) }
 
-// keys are shortcuts, for where there is a keyboard. Elsewhere no key is ever
-// pressed, so there is nothing to ask first.
+// keys handles the keyboard shortcuts.
 func (a *app) keys(ctx *microui.Context) {
 	if ctx.Focus() != 0 || a.adding || a.deleting || a.menu {
-		return // somebody is typing, or something else is in front
+		return // somebody is typing, or a form or dialog is open
 	}
 	h := a.at(a.nav.Path())
 	switch ctx.TextInput() {

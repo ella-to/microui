@@ -7,13 +7,13 @@ import (
 	"path/filepath"
 )
 
-// file is where the habits are kept.
+// file returns the name of the file.
 func file() (string, error) {
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, "daybook", "habits.json"), nil
+	return filepath.Join(dir, "habits", "habits.json"), nil
 }
 
 func read() ([]byte, error) {
@@ -32,7 +32,7 @@ func write(data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
 		return err
 	}
-	// Under another name first: a crash half way must not cost everything.
+	// Write a new file first, so that the old one is safe until this is done.
 	if err := os.WriteFile(name+".new", data, 0o600); err != nil {
 		return err
 	}

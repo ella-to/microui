@@ -1,4 +1,4 @@
-// Chapter 4: a layout. A title, a list that scrolls, and a bar that stays.
+// Chapter 4: a tidy layout, with a bar at the bottom.
 package main
 
 import (
@@ -40,11 +40,11 @@ func (a *app) ui(ctx *microui.Context) {
 	defer ctx.EndScreen()
 
 	ctx.LayoutRow([]int{microui.Fr(1), unit(ctx)}, 0)
-	ctx.Label("Daybook")
+	ctx.Label("My Habits")
 	ctx.Icon(microui.IconStar)
 
 	footer := unit(ctx)
-	ctx.LayoutRow([]int{-1}, -1-footer-ctx.Style.Spacing) // all but the footer
+	ctx.LayoutRow([]int{-1}, -1-footer-ctx.Style.Spacing) // leave room for the footer
 	ctx.BeginPanelEx("habits", microui.OptNoFrame)
 	for _, h := range a.habits {
 		a.row(ctx, h)
@@ -54,7 +54,7 @@ func (a *app) ui(ctx *microui.Context) {
 	a.footer(ctx, footer)
 }
 
-// row is a habit: an icon, its name over how far it is, and two buttons.
+// row shows one habit: an icon, a name, a count and two buttons.
 func (a *app) row(ctx *microui.Context, h *habit) {
 	ctx.PushID(h.name)
 	defer ctx.PopID()

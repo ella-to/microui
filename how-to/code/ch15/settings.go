@@ -20,14 +20,14 @@ func (a *app) settingsTab(ctx *microui.Context, below int) {
 	}
 
 	ctx.LayoutRow([]int{-1}, 0)
-	if !inText(ctx) { // a terminal has one font, and its own say in it
+	if !inText(ctx) { // a terminal has its own font
 		ctx.Segments(&l.font, "Sans", "Serif", "Mono")
 		ctx.Switch("Larger text", &l.large)
 		ctx.Switch("Gems made of characters", &l.ascii)
 	}
 }
 
-// swatch shows a theme by its accent. It reports whether it was pressed.
+// swatch shows the color of a theme. It reports whether it was pressed.
 func swatch(ctx *microui.Context, t theme, on bool) bool {
 	v := microui.View{
 		Fill: t.accent, Radius: t.radius, Padding: -1,

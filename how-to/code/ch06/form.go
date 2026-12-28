@@ -7,11 +7,11 @@ import (
 	"ella.to/microui"
 )
 
-// draft is a habit that is being made up.
+// draft holds what is typed into the form.
 type draft struct {
 	name  string
-	icon  int // which of icons
-	color int // which of colors
+	icon  int // index in icons
+	color int // index in colors
 	goal  int
 }
 
@@ -59,7 +59,7 @@ func (a *app) form(ctx *microui.Context) {
 	}
 }
 
-// pick is one of several to choose from. It reports whether it was pressed.
+// pick shows one of several choices. It reports whether it was pressed.
 func pick(ctx *microui.Context, name string, on bool, c microui.Color, i microui.Icon) bool {
 	v := microui.View{Radius: 12, Padding: -1, Pressable: true, Label: name, Selected: on}
 	if on {

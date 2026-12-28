@@ -1,4 +1,4 @@
-// Chapter 2: a button, a number, and hearts that follow it.
+// Chapter 2: a button, a number and hearts.
 package main
 
 import (
@@ -22,7 +22,7 @@ func (a *app) ui(ctx *microui.Context) {
 	defer ctx.EndScreen()
 
 	ctx.LayoutRow([]int{-1}, 0)
-	ctx.Label("Daybook")
+	ctx.Label("My Habits")
 
 	if ctx.Button("Drink a glass of water").Submitted() {
 		a.glasses++

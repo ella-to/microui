@@ -19,7 +19,7 @@ func large(font microui.Font) renderer.Font {
 	return f
 }
 
-// heading is a label in large type.
+// heading shows large text.
 func heading(ctx *microui.Context, text string) {
 	old := ctx.Style.Font
 	ctx.Style.Font = large(old)
@@ -27,7 +27,7 @@ func heading(ctx *microui.Context, text string) {
 	ctx.Style.Font = old
 }
 
-// number is a number in large type, in a color of its own.
+// number shows a large, colored number.
 func number(ctx *microui.Context, n int, c microui.Color) {
 	font, ink := ctx.Style.Font, ctx.Style.Colors[microui.ColorText]
 	ctx.Style.Font = large(font)
@@ -36,20 +36,20 @@ func number(ctx *microui.Context, n int, c microui.Color) {
 	ctx.Style.Font, ctx.Style.Colors[microui.ColorText] = font, ink
 }
 
-// middle has the next thing be w by h, in the middle of the next cell.
+// middle puts the next thing in the middle of the next cell, w by h big.
 func middle(ctx *microui.Context, w, h int) {
 	r := ctx.LayoutNext()
 	ctx.LayoutSetNext(microui.Rect{X: r.X + (r.W-w)/2, Y: r.Y + (r.H-h)/2, W: w, H: h}, false)
 }
 
-// icon is an icon in a color of its own, in the middle of the next cell.
+// icon shows a colored icon in the middle of the next cell.
 func icon(ctx *microui.Context, i microui.Icon, c microui.Color) {
 	size := max(ctx.Style.IconSize, 1)
 	middle(ctx, size, size)
 	ctx.DrawIcon(i, ctx.LayoutNext(), c)
 }
 
-// chip is a colored square with an icon.
+// chip shows an icon on a colored square.
 func chip(ctx *microui.Context, i microui.Icon, c microui.Color) {
 	u := unit(ctx)
 	middle(ctx, u, u)
@@ -59,7 +59,7 @@ func chip(ctx *microui.Context, i microui.Icon, c microui.Color) {
 	ctx.EndView()
 }
 
-// twoLines is a title with something fainter under it, in one cell.
+// twoLines shows a title and a second line below it, in one cell.
 func twoLines(ctx *microui.Context, title, detail string) {
 	r := ctx.LayoutNext()
 	line := ctx.TextHeight(ctx.Style.Font)

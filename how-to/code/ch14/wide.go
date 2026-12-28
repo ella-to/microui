@@ -2,23 +2,22 @@ package main
 
 import "ella.to/microui"
 
-// wide reports whether there is room for things side by side. Columns are read,
-// so it takes room for words, and not only for buttons.
+// wide reports whether there is room for three columns: the tabs and 72 letters.
 func wide(ctx *microui.Context) bool {
 	return ctx.SafeArea().W >= 5*unit(ctx)+72*ctx.TextWidth(ctx.Style.Font, "n")
 }
 
-// open shows h: over the list on a phone, and beside it where there is room.
+// open shows h: on its own screen on a phone, next to the list on a wide screen.
 func (a *app) open(ctx *microui.Context, h *habit) {
 	path := "/habit/" + h.id
 	if wide(ctx) && a.nav.Depth() > 0 {
-		a.nav.Replace(path) // there is no going back from one to the other
+		a.nav.Replace(path) // replace, so that Back doesn't go through all of them
 	} else {
 		a.nav.Push(path)
 	}
 }
 
-// columns is all of it at once: tabs, what they show, and a habit.
+// columns shows the tabs, the list and one habit next to each other.
 func (a *app) columns(ctx *microui.Context) {
 	if !ctx.BeginScreenEx("columns", microui.OptNoScroll).Active() {
 		return
@@ -48,10 +47,10 @@ func (a *app) columns(ctx *microui.Context) {
 	a.confetti(ctx)
 }
 
-// sidebar is the tab bar, for where there is room at the side.
+// sidebar shows the tabs at the side.
 func (a *app) sidebar(ctx *microui.Context) {
 	ctx.LayoutRow([]int{-1}, 0)
-	heading(ctx, "Daybook")
+	heading(ctx, "My Habits")
 	for i, t := range tabs {
 		v := microui.View{
 			Radius: ctx.Style.Radius, Padding: -1,

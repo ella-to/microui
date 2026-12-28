@@ -5,8 +5,8 @@ import (
 	"ella.to/microui/renderer"
 )
 
-// theme is what makes one look differ from another. All other colors follow
-// from the accent.
+// theme is a name, a main color and a corner size. The other colors are made
+// from the main color.
 type theme struct {
 	name   string
 	accent microui.Color
@@ -21,18 +21,18 @@ var themes = []theme{
 	{"Ink", microui.Hex(0x64748b), 2},
 }
 
-// look is what somebody has chosen in the settings.
+// look is what was chosen in the settings.
 type look struct {
-	mode  int // 0 follows the device, 1 is light, 2 is dark
-	theme int // which of themes
-	font  int // which of families
+	mode  int // 0 is like the device, 1 is light, 2 is dark
+	theme int // index in themes
+	font  int // index in families
 	large bool
 }
 
-var families = []string{"", "serif", "monospace"} // "" is the system's own
+var families = []string{"", "serif", "monospace"} // "" is the normal font of the device
 
-// apply has everything drawn from now on look like l. It returns the color of
-// what is behind it all.
+// apply sets the style of everything that is shown after it. It returns the
+// background color.
 func (l look) apply(ctx *microui.Context) microui.Color {
 	dark := l.mode == 2 || l.mode == 0 && ctx.Dark()
 	style, paper := renderer.NativeTheme(dark)
@@ -44,12 +44,12 @@ func (l look) apply(ctx *microui.Context) microui.Color {
 		c[microui.ColorButton] = t.accent
 		c[microui.ColorButtonHover] = t.accent.Lerp(white, 0.2)
 		c[microui.ColorButtonFocus] = t.accent.Lerp(black, 0.2)
-	} else { // text is dark here, also on buttons
+	} else { // the text is dark here, so buttons must be light
 		c[microui.ColorButton] = t.accent.Lerp(white, 0.62)
 		c[microui.ColorButtonHover] = t.accent
 		c[microui.ColorButtonFocus] = t.accent.Lerp(white, 0.45)
 	}
-	// A touch of the accent in every surface makes them belong together.
+	// Mix a little of the main color into the backgrounds.
 	for _, id := range []microui.ColorID{
 		microui.ColorBase, microui.ColorBaseHover, microui.ColorBaseFocus,
 		microui.ColorWindowBG, microui.ColorPanelBG, microui.ColorTitleBG,
@@ -65,7 +65,7 @@ func (l look) apply(ctx *microui.Context) microui.Color {
 	style.Font = font
 	style.TitleFont = renderer.Font{Family: font.Family, Size: font.Size + 1, Weight: 600}
 
-	if !ctx.Widgets.Has(microui.WidgetView) { // a terminal: the same colors, other sizes
+	if !ctx.Widgets.Has(microui.WidgetView) { // a terminal has the same colors, but other sizes
 		terminal := renderer.TerminalStyle()
 		terminal.Colors = style.Colors
 		style = terminal

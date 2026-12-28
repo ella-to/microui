@@ -1,4 +1,4 @@
-// Chapter 7: a list to scroll, swipe and rearrange.
+// Chapter 7: a list to swipe and sort.
 package main
 
 import (
@@ -12,7 +12,7 @@ type app struct {
 	habits []*habit
 	draft  draft
 	adding bool // the form is open
-	moving bool // the list is being rearranged
+	moving bool // the order is being changed
 }
 
 func newApp() *app { return &app{habits: samples()} }

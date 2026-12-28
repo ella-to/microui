@@ -7,8 +7,8 @@ import (
 	"ella.to/microui"
 )
 
-// confetti flies whenever a.parties goes up. One number drives it all: how
-// far along the party is, from 0 to 1.
+// confetti flies each time a.parties goes up. t is how much of the animation
+// is over, from 0 to 1.
 func (a *app) confetti(ctx *microui.Context) {
 	along := ctx.Tween("party", float64(a.parties), 1800*time.Millisecond)
 	t := 1 - (float64(a.parties) - along)
@@ -21,7 +21,7 @@ func (a *app) confetti(ctx *microui.Context) {
 	reach := float64(min(area.W, area.H))
 	for i := range 60 {
 		n := float64(i)
-		angle := n * 2.4 // the golden angle: spreads them, but not in rows
+		angle := n * 2.4 // gives each piece a different direction
 		speed := reach * (0.15 + 0.06*float64(i*7%10))
 		x := math.Cos(angle) * speed * t
 		y := math.Sin(angle)*speed*t + reach*0.7*t*t // gravity

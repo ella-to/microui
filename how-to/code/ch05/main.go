@@ -22,10 +22,10 @@ type app struct {
 	adding bool // the form is open
 }
 
-// draft is a habit that is being made up.
+// draft holds what is typed into the form.
 type draft struct {
 	name string
-	icon int // which of icons
+	icon int // index in icons
 	goal int
 }
 
@@ -55,7 +55,7 @@ func (a *app) ui(ctx *microui.Context) {
 	defer ctx.EndScreen()
 
 	ctx.LayoutRow([]int{microui.Fr(1), unit(ctx)}, 0)
-	ctx.Label("Daybook")
+	ctx.Label("My Habits")
 	if ctx.ButtonEx("", microui.IconPlus, 0).Submitted() {
 		a.adding = true
 		a.draft = draft{goal: 1}
@@ -66,7 +66,7 @@ func (a *app) ui(ctx *microui.Context) {
 	}
 
 	footer := unit(ctx)
-	ctx.LayoutRow([]int{-1}, -1-footer-ctx.Style.Spacing) // all but the footer
+	ctx.LayoutRow([]int{-1}, -1-footer-ctx.Style.Spacing) // leave room for the footer
 	ctx.BeginPanelEx("habits", microui.OptNoFrame)
 	for _, h := range a.habits {
 		a.row(ctx, h)
@@ -76,7 +76,7 @@ func (a *app) ui(ctx *microui.Context) {
 	a.footer(ctx, footer)
 }
 
-// row is a habit: an icon, its name over how far it is, and two buttons.
+// row shows one habit: an icon, a name, a count and two buttons.
 func (a *app) row(ctx *microui.Context, h *habit) {
 	ctx.PushID(h.name)
 	defer ctx.PopID()

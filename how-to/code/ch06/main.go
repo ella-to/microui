@@ -1,10 +1,10 @@
-// Chapter 6: the same list, made of views. The app now has a few files:
+// Chapter 6: cards. The app now has a few files:
 //
-//	main.go   starts it
-//	habit.go  what it is about
-//	today.go  the screen
-//	form.go   the form for a new habit
-//	parts.go  small pieces that screens are made of
+//	main.go      starts it
+//	habit.go     what a habit is
+//	today.go     the screen
+//	form.go      the form for a new habit
+//	parts.go     small pieces that all screens use
 package main
 
 import (

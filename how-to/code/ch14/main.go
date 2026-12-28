@@ -1,22 +1,22 @@
-// Chapter 14: slow things, without a stutter.
+// Chapter 14: saving, and slow things in the background.
 //
-//	main.go      starts it, and finds the screen for a path
-//	habit.go     what it is about
+//	main.go      starts the app, and finds the screen for a path
+//	habit.go     what a habit is
 //	today.go     the first tab
 //	streaks.go   the second
 //	detail.go    one habit
 //	settings.go  the third
-//	wide.go      how it is laid out where there is room
-//	platform.go  what differs from one platform to another
-//	save.go      keeps the habits
-//	store.go     where: in a file
-//	store_js.go  where: in a browser
-//	idea.go      something slow
-//	custom.go    controls of our own
-//	confetti.go  for when all is done
+//	wide.go      the layout for big screens
+//	platform.go  what is different on each platform
+//	save.go      saves the habits
+//	store.go     reads and writes a file
+//	store_js.go  the same for the browser
+//	idea.go      the "Idea?" button
+//	custom.go    our own controls
+//	confetti.go  for when everything is done
 //	theme.go     what it looks like
-//	form.go      the sheet for a new one
-//	parts.go     small pieces that screens are made of
+//	form.go      the form for a new habit
+//	parts.go     small pieces that all screens use
 package main
 
 import (
@@ -36,27 +36,27 @@ type app struct {
 	nav microui.Router
 	tab int
 
-	parties int // how many there have been
+	parties int // how often everything was finished
 
 	look  look
-	paper func(microui.Color) // sets the color behind it all
+	paper func(microui.Color) // sets the background color
 
 	dirty   bool       // there is something to save
 	writing bool       // it is being saved
 	written []byte     // what was saved last
-	wrote   chan error // how it went
+	wrote   chan error // the result
 
-	thinking bool // of a new habit
+	thinking bool // waiting for an idea
 	ideas    chan string
 
-	wake func()             // asks for a frame, from any goroutine
-	keep func([]byte) error // writes down what is to be saved
+	wake func()             // runs ui again; any goroutine can call it
+	keep func([]byte) error // saves the data
 
 	draft    draft
-	adding   bool // the sheet for a new habit is open
-	moving   bool // the list is being rearranged
-	menu     bool // of a habit
-	deleting bool // the question whether to
+	adding   bool // the form for a new habit is open
+	moving   bool // the order is being changed
+	menu     bool // the menu of a habit is open
+	deleting bool // the "delete?" dialog is open
 }
 
 func newApp() *app {
@@ -65,12 +65,12 @@ func newApp() *app {
 		today: today, habits: samples(today),
 		wrote: make(chan error, 1), ideas: make(chan string, 1),
 		paper: func(microui.Color) {}, wake: func() {},
-		keep: func([]byte) error { return nil }, // main has it saved for real
+		keep: func([]byte) error { return nil }, // main replaces this with write
 	}
 }
 
 func (a *app) ui(ctx *microui.Context) {
-	a.today = dayOf(time.Now()) // it may be past midnight
+	a.today = dayOf(time.Now()) // a new day may have started
 	a.paper(a.look.apply(ctx))
 	a.thought()
 	defer a.save()
@@ -93,10 +93,10 @@ func (a *app) ui(ctx *microui.Context) {
 func (a *app) home(ctx *microui.Context) {
 	a.page(ctx, ctx.TabBarHeight())
 	ctx.TabBar(&a.tab, tabs...)
-	a.confetti(ctx) // last, so on top
+	a.confetti(ctx) // last, so that it's on top
 }
 
-// page is what the selected tab shows. It leaves room for what comes below.
+// page shows the selected tab. below is the room to leave at the bottom.
 func (a *app) page(ctx *microui.Context, below int) {
 	switch a.tab {
 	case 0:
@@ -124,8 +124,8 @@ func (a *app) at(path string) *habit {
 	return a.habits[i]
 }
 
-// change calls f, which counts something, and celebrates if that was the last
-// of the day.
+// change calls f to change a count. If that finishes all habits, it
+// starts the confetti.
 func (a *app) change(f func()) {
 	before := a.allDone()
 	f()

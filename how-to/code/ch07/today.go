@@ -29,7 +29,7 @@ func (a *app) today(ctx *microui.Context) {
 	}
 }
 
-// list is the habits as cards. Swiping one shows what can be done with it.
+// list shows the habits as cards that can be swiped.
 func (a *app) list(ctx *microui.Context) {
 	var gone *habit
 	for _, h := range a.habits {
@@ -48,13 +48,13 @@ func (a *app) list(ctx *microui.Context) {
 			gone = h
 		}
 	}
-	if gone != nil { // now that the loop is over
+	if gone != nil { // after the loop
 		a.habits = slices.DeleteFunc(a.habits, func(h *habit) bool { return h == gone })
 		ctx.Toast(gone.name + " deleted")
 	}
 }
 
-// rearrange is the habits as rows to drag about.
+// rearrange shows the habits as rows that can be dragged.
 func (a *app) rearrange(ctx *microui.Context) {
 	key := func(h **habit) string { return (*h).id }
 	moved := ctx.Reorder(&a.habits, 0, key, func(_ int, h **habit) {
@@ -72,7 +72,7 @@ func empty(ctx *microui.Context) {
 	ctx.LabelEx("No habits yet. Add the first one with +.", microui.OptAlignCenter)
 }
 
-// card is what a row holds. Press the circle to count one more.
+// card shows one habit. Press the round button to count one more.
 func card(ctx *microui.Context, h *habit) {
 	u := unit(ctx)
 	ctx.LayoutRow([]int{u, microui.Fr(1), u}, -1)
@@ -83,7 +83,7 @@ func card(ctx *microui.Context, h *habit) {
 	}
 }
 
-// check is the circle: a view that can be pressed.
+// check shows the round button.
 func check(ctx *microui.Context, h *habit) microui.Result {
 	u := unit(ctx)
 	v := microui.View{

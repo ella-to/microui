@@ -1,81 +1,79 @@
-# Daybook
+# Learn microui by building a habit app
 
-*Building an app with microui, from its first line of text to its release*
+![The finished app, on a computer and on a small screen](assets/cover.png)
 
-![Daybook in a window and at the size of a phone](assets/cover.png)
+You want to drink more water. So you make a very small app: one button and a number.
 
-A daybook was the ledger that lay open on a shop's counter. Whatever happened was
-written into it as the day went on, in the order it happened, and only later sorted
-into the proper accounts. This book builds one for habits: eight glasses of water,
-a few pages of reading, a call you keep putting off.
+It works, so you want more. You add reading and stretching. Then your friend Maya sees
+it and wants it too. She wants to add her own habits, use it at night, open it on her
+laptop, and not lose her data. Each time somebody needs something, you add it, and you
+learn one new part of microui.
 
-It begins as a program that prints two lines in a terminal. Seventeen chapters
-later it runs in that terminal, in a window and in a browser, and can be built for a
-phone. It has themes and animation, controls that nobody but you has, and a memory. What it never
-gets is a second user interface. There's one function that describes the screen, and
-every platform is given the same one.
+We start with 30 lines of code. At the end you have a real app that runs on computers,
+in the browser and in the terminal, and can be built for phones.
 
-That sounds as if it can't quite work, and it's right to be suspicious. The first
-half of the book shows why it does. The second half goes looking for the places
-where it doesn't. Confetti that flies in a perfect spiral, a list whose names vanish
-in a narrow terminal, and an app that seems to save and doesn't: all three happened
-while Daybook was being written, and each taught more than the version that worked
-the first time. You'll meet them where they occurred, with pictures.
+## What you'll build, chapter by chapter
 
-## The chapters
+### Part 1: a small app that works
 
-**The idea.** A few dozen lines, and everything that follows rests on them.
+| | What you need | What you learn |
+|---|---|---|
+| [1](01-first-screen.md) | Show something on the screen | screens, labels, how to run it |
+| [2](02-count-glasses.md) | Count glasses of water | buttons, keeping a value, loops |
+| [3](03-more-habits.md) | Track reading and stretching too | lists, `PushID` |
+| [4](04-tidy-layout.md) | Make it tidy | rows, columns, sizes |
+| [5](05-add-a-habit.md) | Let Maya add her own habits | text fields, sliders, forms |
 
-1. [The smallest program](01-the-smallest-program.md)
-2. [A function that runs again](02-running-again.md)
-3. [Which button is which](03-identity.md)
-4. [Layout](04-layout.md)
-5. [Taking input](05-input.md)
+### Part 2: an app people like to use
 
-**The app.** Daybook becomes something you'd be willing to show.
+| | What you need | What you learn |
+|---|---|---|
+| [6](06-cards.md) | Make it look good | views, colors, your own components |
+| [7](07-delete-and-sort.md) | Delete a habit, change the order | swipe, drag and drop |
+| [8](08-more-screens.md) | See one habit and its streak | screens, tabs, menus, dialogs |
+| [9](09-dark-and-light.md) | Use it at night and in the sun | themes, fonts |
+| [10](10-animation.md) | Make finishing feel good | animation, confetti |
 
-6. [Views](06-views.md)
-7. [Lists](07-lists.md)
-8. [Navigation](08-navigation.md)
-9. [Themes](09-themes.md)
-10. [Motion](10-motion.md)
+### Part 3: an app for everybody
 
-**The world.** Other screens, other platforms, slow disks, and people who aren't you.
+| | What you need | What you learn |
+|---|---|---|
+| [11](11-draw-your-own.md) | See the last months | charts, your own controls and icons |
+| [12](12-big-screens.md) | Use it on a laptop | different screen sizes |
+| [13](13-other-platforms.md) | Use it in a terminal | platforms, keyboard shortcuts |
+| [14](14-save.md) | Keep the data | saving, slow work in the background |
+| [15](15-3d-prize.md) | A prize for 7 days in a row | 3D |
+| [16](16-tests.md) | Change the code without breaking it | tests |
+| [17](17-share.md) | Send it to people | building for each platform |
 
-11. [Controls of your own](11-controls.md)
-12. [Screen sizes](12-screen-sizes.md)
-13. [Platforms](13-platforms.md)
-14. [Saving and waiting](14-saving.md)
-15. [A gem](15-a-gem.md)
-16. [Testing](16-testing.md)
-17. [Release](17-release.md)
+Something not working? Look it up in [Common problems](common-problems.md).
 
-If you're here because something is broken, [Symptoms and causes](gotchas.md) lists
-every trap in the book by what it looks like from the outside.
+## Before you start
 
-## Following along
+You need [Go 1.27](https://go.dev/dl/). You should know the basics of Go: functions,
+structs, slices and loops. You don't need to have made an app before.
 
-You'll need [Go 1.27](https://go.dev/dl/) and enough Go to read a loop and a struct.
-You don't need to have written a user interface before.
+Get the code:
 
 ```sh
 git clone https://github.com/ella-to/microui
 cd microui
 ```
 
-The [`code`](code) folder has the whole program as it stands at the end of each
-chapter, so you can start anywhere. There are three ways to look at one:
+The code of every chapter is in the [`code`](code) folder, and you can run all of it.
+There are three ways:
 
 ```sh
-go run ./how-to/code/ch06                        # in the terminal
-go run ./cmd/microui run web ./how-to/code/ch06  # in a browser
-go run -tags desktop ./how-to/code/ch06          # in a window
+go run ./how-to/code/ch02                        # in your terminal
+go run ./cmd/microui run web ./how-to/code/ch02  # in your browser
+go run -tags desktop ./how-to/code/ch02          # in a window
 ```
 
-The first two need nothing but Go. A window needs nothing more on Windows, and
-[a little setup](../docs/desktop.md#what-you-need) on macOS and Linux. The early
-chapters are at home in a terminal. From chapter 6 on, use a browser or a window,
-until chapter 13 returns to the terminal and finds out what we did to it.
+For the terminal and the browser you only need Go. The window needs nothing more on
+Windows. On macOS and Linux, [install this first](../docs/desktop.md#what-you-need).
 
-The pictures were recorded from this code. Those with a phone's outline show a window
-of that size, not a phone.
+**Which one should you use?** For chapters 1 to 5, any of them. From chapter 6, use the
+browser or the window, because that's where colors and round corners look right.
+
+The pictures in this book come from the code in this folder. The ones with a round
+frame are windows about the size of a phone.

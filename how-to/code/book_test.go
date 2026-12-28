@@ -48,6 +48,8 @@ func TestExcerpts(t *testing.T) {
 		dir := "ch" + filepath.Base(chapter)[:2]
 		var code strings.Builder
 		if found, _ := filepath.Glob(filepath.Join(dir, "*.go")); found != nil {
+			steps, _ := filepath.Glob(filepath.Join(dir, "step*", "*.go"))
+			found = append(found, steps...)
 			for _, name := range found {
 				code.WriteString(flat(read(t, name)) + "\n")
 			}
@@ -94,7 +96,7 @@ func TestChapters(t *testing.T) {
 	if testing.Short() {
 		t.Skip("it builds a lot")
 	}
-	for _, dir := range glob(t, "ch*") {
+	for _, dir := range append(glob(t, "ch*"), glob(t, "ch*/step*")...) {
 		t.Run(dir, func(t *testing.T) {
 			t.Parallel()
 			tmp := t.TempDir()
@@ -102,7 +104,7 @@ func TestChapters(t *testing.T) {
 			if runtime.GOOS == "windows" {
 				bin += ".exe"
 			}
-			if out, err := exec.Command("go", "build", "-o", bin, "./"+dir).CombinedOutput(); err != nil {
+			if out, err := exec.Command("go", "build", "-o", bin, "./"+filepath.ToSlash(dir)).CombinedOutput(); err != nil {
 				t.Fatalf("%v\n%s", err, out)
 			}
 			cmd := exec.Command(bin)
@@ -112,7 +114,7 @@ func TestChapters(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%v\n%s", err, out)
 			}
-			if s := string(out); !strings.Contains(s, "Daybook") && !strings.Contains(s, "Today") {
+			if s := string(out); !strings.Contains(s, "My Habits") && !strings.Contains(s, "Today") && !strings.Contains(s, "New habit") {
 				t.Errorf("it shows\n%s", s)
 			}
 		})

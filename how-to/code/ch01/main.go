@@ -1,4 +1,4 @@
-// Chapter 1: a screen with a few words on it.
+// Chapter 1: show something on the screen.
 package main
 
 import (
@@ -17,8 +17,8 @@ func (a *app) ui(ctx *microui.Context) {
 	defer ctx.EndScreen()
 
 	ctx.LayoutRow([]int{-1}, 0)
-	ctx.Label("Daybook")
-	ctx.Text("Nothing written down yet.")
+	ctx.Label("My Habits")
+	ctx.Text("Drink more water.")
 }
 
 func main() {

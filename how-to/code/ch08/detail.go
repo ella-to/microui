@@ -6,16 +6,16 @@ import (
 	"ella.to/microui"
 )
 
-// detail is the screen of one habit.
+// detail shows the screen of one habit.
 func (a *app) detail(ctx *microui.Context, h *habit) {
-	if h == nil { // a link to one that is gone
+	if h == nil { // this habit doesn't exist anymore
 		ctx.NavBar("Nothing here", &a.nav)
 		return
 	}
 	if ctx.NavBar(h.name, &a.nav, microui.IconMore) != 0 {
 		a.menu = true
 	}
-	button := ctx.LastRect // of the bar: the button is at its end
+	button := ctx.LastRect // the bar; the button is at its right end
 	button.X += button.W - unit(ctx)
 	button.W = unit(ctx)
 	a.options(ctx, h, button)
@@ -37,7 +37,7 @@ func (a *app) detail(ctx *microui.Context, h *habit) {
 	}
 }
 
-// options is the menu beside anchor, and what it leads to.
+// options shows the menu next to anchor, and the dialog for deleting.
 func (a *app) options(ctx *microui.Context, h *habit, anchor microui.Rect) {
 	if ctx.BeginMenu("options", &a.menu, anchor).Active() {
 		if ctx.MenuItem("Reset today", microui.IconRefresh).Submitted() {
@@ -66,7 +66,7 @@ func (a *app) options(ctx *microui.Context, h *habit, anchor microui.Rect) {
 	}
 }
 
-// tile is a large number, and what it is.
+// tile shows a large number with a label.
 func tile(ctx *microui.Context, label string, n int, c microui.Color) {
 	ctx.BeginView(label, microui.View{Fill: ctx.Style.Colors[microui.ColorBase], Radius: 16})
 	ctx.LayoutRow([]int{-1}, 0)

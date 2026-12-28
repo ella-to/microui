@@ -1,18 +1,18 @@
-// Chapter 13: the same app everywhere, and at home on each.
+// Chapter 13: for the terminal, the window, the browser and phones.
 //
-//	main.go      starts it, and finds the screen for a path
-//	habit.go     what it is about
+//	main.go      starts the app, and finds the screen for a path
+//	habit.go     what a habit is
 //	today.go     the first tab
 //	streaks.go   the second
 //	detail.go    one habit
 //	settings.go  the third
-//	wide.go      how it is laid out where there is room
-//	platform.go  what differs from one platform to another
-//	custom.go    controls of our own
-//	confetti.go  for when all is done
+//	wide.go      the layout for big screens
+//	platform.go  what is different on each platform
+//	custom.go    our own controls
+//	confetti.go  for when everything is done
 //	theme.go     what it looks like
-//	form.go      the sheet for a new one
-//	parts.go     small pieces that screens are made of
+//	form.go      the form for a new habit
+//	parts.go     small pieces that all screens use
 package main
 
 import (
@@ -32,16 +32,16 @@ type app struct {
 	nav microui.Router
 	tab int
 
-	parties int // how many there have been
+	parties int // how often everything was finished
 
 	look  look
-	paper func(microui.Color) // sets the color behind it all
+	paper func(microui.Color) // sets the background color
 
 	draft    draft
-	adding   bool // the sheet for a new habit is open
-	moving   bool // the list is being rearranged
-	menu     bool // of a habit
-	deleting bool // the question whether to
+	adding   bool // the form for a new habit is open
+	moving   bool // the order is being changed
+	menu     bool // the menu of a habit is open
+	deleting bool // the "delete?" dialog is open
 }
 
 func newApp() *app {
@@ -50,7 +50,7 @@ func newApp() *app {
 }
 
 func (a *app) ui(ctx *microui.Context) {
-	a.today = dayOf(time.Now()) // it may be past midnight
+	a.today = dayOf(time.Now()) // a new day may have started
 	a.paper(a.look.apply(ctx))
 	a.keys(ctx)
 
@@ -71,10 +71,10 @@ func (a *app) ui(ctx *microui.Context) {
 func (a *app) home(ctx *microui.Context) {
 	a.page(ctx, ctx.TabBarHeight())
 	ctx.TabBar(&a.tab, tabs...)
-	a.confetti(ctx) // last, so on top
+	a.confetti(ctx) // last, so that it's on top
 }
 
-// page is what the selected tab shows. It leaves room for what comes below.
+// page shows the selected tab. below is the room to leave at the bottom.
 func (a *app) page(ctx *microui.Context, below int) {
 	switch a.tab {
 	case 0:
@@ -102,8 +102,8 @@ func (a *app) at(path string) *habit {
 	return a.habits[i]
 }
 
-// change calls f, which counts something, and celebrates if that was the last
-// of the day.
+// change calls f to change a count. If that finishes all habits, it
+// starts the confetti.
 func (a *app) change(f func()) {
 	before := a.allDone()
 	f()

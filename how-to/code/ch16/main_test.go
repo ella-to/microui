@@ -8,7 +8,7 @@ import (
 	"ella.to/microui/renderer"
 )
 
-// user is somebody using the app, in a terminal that is not there.
+// user uses the app in a terminal that only exists in memory.
 type user struct {
 	t    *testing.T
 	app  *app
@@ -26,7 +26,7 @@ func newUser(t *testing.T, w, h int) *user {
 	return u
 }
 
-// look draws a frame, and returns what is on the screen.
+// look runs ui once, and returns what is on the screen.
 func (u *user) look() string {
 	u.ctx.InputViewport(u.w, u.h, microui.Insets{})
 	u.ctx.Begin()
@@ -45,7 +45,7 @@ func (u *user) mustSee(text string) {
 	}
 }
 
-// click clicks on a text, so many characters to the right of where it begins.
+// click clicks on a text. right is how far from the start of the text.
 func (u *user) click(text string, right int) {
 	u.t.Helper()
 	for y, line := range strings.Split(u.look(), "\n") {
@@ -94,11 +94,11 @@ func TestParty(t *testing.T) {
 	}
 	water := u.app.habits[0]
 	water.log[u.app.today] = water.goal - 1
-	if u.sees("Everything is done") {
+	if u.sees("All done") {
 		t.Fatal("too early")
 	}
 	u.app.change(func() { water.tap(u.app.today) })
-	u.mustSee("Everything is done")
+	u.mustSee("All done")
 	if u.app.parties != 1 {
 		t.Error("no confetti")
 	}
@@ -111,7 +111,7 @@ func TestNarrowAndWide(t *testing.T) {
 	if u.sees("Read") {
 		t.Error("on a phone, one covers the other")
 	}
-	u.w = 120 // turn it on its side
+	u.w = 120 // make the screen wider
 	u.term = renderer.NewHeadless(u.w, u.h)
 	renderer.Connect(u.ctx, u.term)
 	u.mustSee("Best")
@@ -126,7 +126,7 @@ func TestStreak(t *testing.T) {
 		{"", 0},
 		{"x", 1},
 		{"xxx", 3},
-		{"xx.", 2}, // today is not over
+		{"xx.", 2}, // today isn't over yet
 		{"xx..", 0},
 		{"x.xx", 2},
 	} {
@@ -158,8 +158,7 @@ func TestSaved(t *testing.T) {
 	}
 }
 
-// TestAnySize looks at every screen in many sizes. It checks only that nothing
-// breaks: there is no wrong size.
+// TestAnySize opens every screen in many sizes, and checks that nothing crashes.
 func TestAnySize(t *testing.T) {
 	for w := 1; w < 160; w += 13 {
 		for h := 1; h < 60; h += 11 {
@@ -169,7 +168,7 @@ func TestAnySize(t *testing.T) {
 			}
 			u.app.nav.Push("/habit/water")
 			u.look()
-			u.app.nav.Push("/habit/of-somebody-else")
+			u.app.nav.Push("/habit/gone")
 			u.look()
 			u.app.adding = true
 			u.look()
