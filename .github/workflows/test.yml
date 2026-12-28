@@ -40,11 +40,18 @@ jobs:
           go test ./...
 
       - name: Graphics
-        if: runner.os != 'Linux'
+        if: runner.os == 'macOS'
         run: |
           go vet -tags desktop ./renderer/internal/gpu/... ./renderer/internal/desk/...
           go test -tags desktop ./renderer/internal/gpu/... ./renderer/internal/desk/...
 
+      - name: Window
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          go vet -tags desktop ./...
+          go test -tags desktop ./renderer/...
+          go test -tags desktop -v ./renderer/internal/smoke
       - name: Window
         if: runner.os == 'Linux'
         run: |
@@ -69,3 +76,8 @@ jobs:
           go-version-file: go.mod
       - name: Web
         run: GOOS=js GOARCH=wasm go build ./renderer ./examples/native/...
+      - name: Windows, from Linux
+        run: |
+          for arch in amd64 arm64 386; do
+            GOOS=windows GOARCH=$arch go vet -tags desktop ./renderer/... ./examples/native/...
+          done
