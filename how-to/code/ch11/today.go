@@ -1,0 +1,141 @@
+package main
+
+import (
+	"fmt"
+	"time"
+
+	"ella.to/microui"
+)
+
+func (a *app) todayTab(ctx *microui.Context) {
+	switch ctx.NavBar("Today", nil, microui.IconMenu, microui.IconPlus) {
+	case microui.IconMenu:
+		a.moving = !a.moving
+	case microui.IconPlus:
+		a.adding = true
+		a.draft = draft{goal: 1}
+	}
+
+	ctx.BeginBody("today", ctx.TabBarHeight())
+	defer ctx.EndBody()
+	if a.allDone() && len(a.habits) > 0 {
+		banner(ctx)
+	}
+	switch {
+	case len(a.habits) == 0:
+		empty(ctx)
+	case a.moving:
+		a.rearrange(ctx)
+	default:
+		a.list(ctx)
+	}
+}
+
+// list shows the habits as cards that can be pressed and swiped.
+func (a *app) list(ctx *microui.Context) {
+	for _, h := range a.habits {
+		ctx.LayoutRow([]int{-1}, unit(ctx)+2*ctx.Style.Padding)
+		res, action := ctx.BeginSwipeRow(h.id, nil, []microui.SwipeAction{
+			{Label: "Reset", Icon: microui.IconRefresh, Fill: h.color},
+		})
+		a.card(ctx, h)
+		ctx.EndSwipeRow()
+
+		switch {
+		case action == "Reset":
+			h.log[a.today] = 0
+		case res.Submitted():
+			a.nav.Push("/habit/" + h.id)
+		}
+	}
+}
+
+// rearrange shows the habits as rows that can be dragged.
+func (a *app) rearrange(ctx *microui.Context) {
+	key := func(h **habit) string { return (*h).id }
+	moved := ctx.Reorder(&a.habits, 0, key, func(_ int, h **habit) {
+		ctx.Label((*h).name)
+	})
+	if moved.Changed() {
+		ctx.Toast("Order changed")
+	}
+}
+
+// banner shows a message. It moves in from above, and fades out.
+func banner(ctx *microui.Context) {
+	ctx.LayoutRow([]int{-1}, unit(ctx))
+	ctx.BeginView("banner", microui.View{
+		Fill:    ctx.Style.Colors[microui.ColorButton],
+		Radius:  ctx.Style.Radius,
+		Padding: -1,
+		Motion: microui.Motion{
+			Enter: microui.Fade | microui.Zoom | microui.EdgeTop | microui.Near,
+			Exit:  microui.Fade,
+			Curve: microui.Spring,
+		},
+	})
+	ctx.LayoutRow([]int{-1}, -1)
+	ctx.LabelEx("All done for today!", microui.OptAlignCenter)
+	ctx.EndView()
+}
+
+func empty(ctx *microui.Context) {
+	ctx.LayoutRow([]int{-1}, 2*unit(ctx))
+	ctx.Icon(microui.IconSun)
+	ctx.LayoutRow([]int{-1}, 0)
+	ctx.LabelEx("No habits yet. Add the first one with +.", microui.OptAlignCenter)
+}
+
+// card shows one habit. Press the round button to count one more.
+func (a *app) card(ctx *microui.Context, h *habit) {
+	u := unit(ctx)
+	ctx.LayoutRow([]int{-1}, -1)
+	r := ctx.LayoutNext()
+	level(ctx, r, float64(h.log[a.today])/float64(h.goal), h.color)
+	ctx.LayoutSetNext(r, false) // use the same cell again for what is on top
+	ctx.LayoutBeginColumn()
+	defer ctx.LayoutEndColumn()
+
+	ctx.LayoutRow([]int{u, microui.Fr(1), u}, -1)
+	chip(ctx, h.icon, h.color)
+	twoLines(ctx, h.name, fmt.Sprintf("%d of %d", h.log[a.today], h.goal))
+	if check(ctx, h, h.complete(a.today)).Submitted() {
+		a.change(func() { h.tap(a.today) })
+	}
+}
+
+// level fills a row with color from the left. full is how much, from 0 to 1.
+func level(ctx *microui.Context, r microui.Rect, full float64, c microui.Color) {
+	full = ctx.Tween("level", min(full, 1), 500*time.Millisecond)
+	r.X -= ctx.Style.Padding // start at the edge of the row
+	r.W = int(float64(r.W+2*ctx.Style.Padding) * full)
+	ctx.DrawRect(r, c.WithAlpha(36))
+}
+
+// check shows the round button.
+func check(ctx *microui.Context, h *habit, done bool) microui.Result {
+	u := unit(ctx)
+	v := microui.View{
+		Radius:    u / 2,
+		Border:    h.color,
+		Padding:   -1,
+		Pressable: true,
+		Role:      microui.RoleCheckbox,
+		Label:     h.name,
+		Selected:  done,
+		Scale:     0.88,
+		Motion:    microui.Motion{Change: true, Curve: microui.Spring, Duration: 450 * time.Millisecond},
+	}
+	mark := microui.IconPlus
+	if done {
+		v.Fill = h.color
+		v.Scale = 1
+		mark = microui.IconCheck
+	}
+	middle(ctx, u, u)
+	res := ctx.BeginView("check", v)
+	ctx.LayoutRow([]int{-1}, -1)
+	ctx.Icon(mark)
+	ctx.EndView()
+	return res
+}

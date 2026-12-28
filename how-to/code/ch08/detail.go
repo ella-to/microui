@@ -1,0 +1,77 @@
+package main
+
+import (
+	"fmt"
+
+	"ella.to/microui"
+)
+
+// detail shows the screen of one habit.
+func (a *app) detail(ctx *microui.Context, h *habit) {
+	if h == nil { // this habit doesn't exist anymore
+		ctx.NavBar("Nothing here", &a.nav)
+		return
+	}
+	if ctx.NavBar(h.name, &a.nav, microui.IconMore) != 0 {
+		a.menu = true
+	}
+	button := ctx.LastRect // the bar; the button is at its right end
+	button.X += button.W - unit(ctx)
+	button.W = unit(ctx)
+	a.options(ctx, h, button)
+
+	ctx.BeginBody("detail", 0)
+	defer ctx.EndBody()
+
+	best, total := h.best()
+	fr := microui.Fr(1)
+	ctx.LayoutRow([]int{fr, fr, fr}, 1)
+	tile(ctx, "Streak", h.streak(a.today), h.color)
+	tile(ctx, "Best", best, h.color)
+	tile(ctx, "Days", total, h.color)
+
+	ctx.LayoutRow([]int{-1}, 0)
+	label := fmt.Sprintf("Today: %d of %d", h.log[a.today], h.goal)
+	if ctx.Button(label).Submitted() {
+		h.tap(a.today)
+	}
+}
+
+// options shows the menu next to anchor, and the dialog for deleting.
+func (a *app) options(ctx *microui.Context, h *habit, anchor microui.Rect) {
+	if ctx.BeginMenu("options", &a.menu, anchor).Active() {
+		if ctx.MenuItem("Reset today", microui.IconRefresh).Submitted() {
+			h.log[a.today] = 0
+		}
+		if ctx.MenuItem("Delete", microui.IconTrash).Submitted() {
+			a.deleting = true
+		}
+		ctx.EndMenu()
+	}
+
+	if ctx.BeginDialog("delete", &a.deleting).Active() {
+		_, total := h.best()
+		ctx.Text(fmt.Sprintf("Delete %q and its %d days?", h.name, total))
+		ctx.LayoutRow([]int{microui.Fr(1), microui.Fr(1)}, 0)
+		if ctx.Button("Keep it").Submitted() {
+			a.deleting = false
+		}
+		if ctx.Button("Delete it").Submitted() {
+			a.deleting = false
+			a.remove(h)
+			a.nav.Pop()
+			ctx.Toast(h.name + " deleted")
+		}
+		ctx.EndDialog()
+	}
+}
+
+// tile shows a large number with a label.
+func tile(ctx *microui.Context, label string, n int, c microui.Color) {
+	ctx.BeginView(label, microui.View{Fill: ctx.Style.Colors[microui.ColorBase], Radius: 16})
+	ctx.LayoutRow([]int{-1}, 0)
+	number(ctx, n, c)
+	ctx.LayoutRow([]int{-1}, ctx.TextHeight(ctx.Style.Font))
+	ctx.LabelEx(label, microui.OptAlignCenter)
+	ctx.EndView()
+}
