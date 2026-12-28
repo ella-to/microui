@@ -135,8 +135,8 @@ the card: each piece is a view, and anything after it would be laid out below. A
 exercise, make it rain from the top of the screen. You only need to change where a piece begins
 and what `t` does to it.
 
-Everything on the screen so far has come out of the box, rearranged. The next thing Daybook
-wants to show is a year of your life in small squares, and there's no box with that in it.
+Everything on the screen so far has come out of the box, rearranged. The next thing Daybook wants to show is
+months of your life in small squares, and there's no box with that in it.
 
 ---
 

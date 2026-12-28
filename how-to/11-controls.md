@@ -134,7 +134,7 @@ our boxes can claim. Draw your own when what you need is really a drawing.
 For the exercise, let the squares say which day they are. `ctx.MouseOver(box)` tells you if the
 mouse is on one. The question it'll leave you with is what to do for people with fingers.
 
-That year of squares would look splendid on a large screen. We haven't tried one yet.
+Those squares would look splendid on a large screen. We haven't tried one yet.
 
 ---
 

@@ -13,6 +13,8 @@ list and the habit you picked from it, side by side, with the tabs beside them.
 
 ![A window being made narrow and wide again](assets/12-resize.gif)
 
+(The gem is still to come, in chapter 15.)
+
 ## How wide is wide?
 
 Everything depends on one function, so it had better be right. The first attempt measured in
