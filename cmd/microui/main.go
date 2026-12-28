@@ -3,6 +3,7 @@
 //	microui run ios     ./examples/native/gallery
 //	microui run android ./examples/native/gallery
 //	microui run web     ./examples/native/gallery
+//	microui run desktop ./examples/native/gallery
 //	microui build android -o out ./examples/native/gallery
 //
 // The program is an ordinary main package that uses renderer.New. There is no
@@ -11,6 +12,9 @@
 //	web      needs only Go
 //	ios      needs Xcode; targets the simulator
 //	android  needs the Android SDK with an NDK, and a JDK
+//	desktop  is a window on the system it runs on. macOS needs Xcode's command
+//	         line tools, and Linux GTK 4; Windows needs only Go, and so does
+//	         building for it elsewhere: GOOS=windows microui build desktop
 package main
 
 import (
@@ -50,10 +54,11 @@ var platforms = map[string]platform{
 	"web":     {buildWeb, runWeb},
 	"ios":     {buildIOS, runIOS},
 	"android": {buildAndroid, runAndroid},
+	"desktop": {buildDesktop, runDesktop},
 }
 
 func usage() {
-	fmt.Fprint(os.Stderr, `usage: microui <build|run> <web|ios|android> [flags] [package]
+	fmt.Fprint(os.Stderr, `usage: microui <build|run> <web|ios|android|desktop> [flags] [package]
 
 flags:
   -o dir     output directory (default build/<platform>)

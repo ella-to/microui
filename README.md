@@ -1,7 +1,7 @@
 # microui
 
 Write your app once, in Go. Run it as an iPhone app, an Android app, a web page,
-or right in your terminal.
+a window on macOS, Windows or Linux, or right in your terminal.
 
 ![A chat app on an iPhone, a to-do list on Android and a drag-and-drop board in a browser](docs/images/showcase.png)
 
@@ -95,11 +95,15 @@ To run it somewhere else, use the `microui` command:
 go run ella.to/microui/cmd/microui run web     .
 go run ella.to/microui/cmd/microui run ios     .
 go run ella.to/microui/cmd/microui run android .
+go run ella.to/microui/cmd/microui run desktop .
 ```
 
 For the web you need nothing but Go. For iOS you need a Mac with Xcode and a
 simulator running. For Android you need the Android SDK and NDK, a Java
-development kit, and a phone or emulator connected.
+development kit, and a phone or emulator connected. For a window of its own on
+your computer you need Xcode's command line tools on macOS, GTK 4 on Linux, and
+nothing but Go on Windows. There's more about that in
+[docs/desktop.md](docs/desktop.md).
 
 ## What you get
 
@@ -111,6 +115,8 @@ development kit, and a phone or emulator connected.
   work the way people expect. Layouts move with the keyboard.
 - **One look everywhere, or a native one.** Apps look the same on every platform
   unless you ask for the platform's own style.
+- **Your graphics card, on a desktop.** Windows are drawn with Metal, Direct3D,
+  Vulkan or OpenGL, and can show 3D models between the buttons.
 - **Small and quick.** It has no dependencies beyond Go itself, and a phone or web
   app that isn't doing anything uses no processor time.
 
@@ -122,6 +128,8 @@ microui is young. A few things worth knowing:
 - Apps need iOS 15 or Android 7, or anything newer.
 - The `microui` command builds for the iOS *simulator*, and signs Android apps
   with a debug key. It doesn't prepare apps for the App Store or Google Play yet.
+- On a desktop, microui draws the controls itself, so screen readers can't read
+  them yet.
 - The terminal shows a simpler version of your app: it's all there, but made of
   text, without pictures or sliding animations.
 
@@ -144,6 +152,7 @@ go run ./cmd/microui run web ./examples/native/gallery
 | [`native/lists`](examples/native/lists) | Lists to rearrange, and rows to swipe |
 | [`native/board`](examples/native/board) | Cards to drag between columns |
 | [`native/photos`](examples/native/photos) | Pictures to pinch, drag and look at closer |
+| [`native/cube`](examples/native/cube) | A 3D cube that turns, with a choice of graphics API |
 
 There are also examples made for the terminal. Run these with
 `go run ./examples/<name>`:
@@ -160,6 +169,7 @@ There are also examples made for the terminal. Run these with
 
 If you want to go deeper:
 
+- [Windows on macOS, Windows and Linux](docs/desktop.md), and 3D
 - [How the terminal version works](docs/terminal.md)
 - [Making microui draw somewhere new](docs/renderers.md), such as in a game
 - [Upgrading from version 0.1](docs/upgrading.md)
