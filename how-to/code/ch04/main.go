@@ -40,7 +40,7 @@ func (a *app) ui(ctx *microui.Context) {
 	defer ctx.EndScreen()
 
 	ctx.LayoutRow([]int{microui.Fr(1), unit(ctx)}, 0)
-	ctx.Label("Tiny Wins")
+	ctx.Label("Daybook")
 	ctx.Icon(microui.IconStar)
 
 	footer := unit(ctx)

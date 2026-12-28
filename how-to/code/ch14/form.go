@@ -68,7 +68,7 @@ func (a *app) sheet(ctx *microui.Context) {
 		})
 		a.adding = false
 		a.dirty = true
-		ctx.Toast("Added. One tiny win a day!")
+		ctx.Toast(name + " added")
 	}
 }
 

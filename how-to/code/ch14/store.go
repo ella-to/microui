@@ -13,7 +13,7 @@ func file() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, "tinywins", "habits.json"), nil
+	return filepath.Join(dir, "daybook", "habits.json"), nil
 }
 
 func read() ([]byte, error) {

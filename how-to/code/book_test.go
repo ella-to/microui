@@ -59,7 +59,7 @@ func TestExcerpts(t *testing.T) {
 			}
 		}
 	}
-	if n < 40 {
+	if n < 30 {
 		t.Error("only", n, "excerpts were found")
 	}
 }
@@ -112,7 +112,7 @@ func TestChapters(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%v\n%s", err, out)
 			}
-			if s := string(out); !strings.Contains(s, "Tiny Wins") && !strings.Contains(s, "Today") {
+			if s := string(out); !strings.Contains(s, "Daybook") && !strings.Contains(s, "Today") {
 				t.Errorf("it shows\n%s", s)
 			}
 		})

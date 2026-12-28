@@ -1,165 +1,59 @@
-# All the gotchas
+# Symptoms and causes
 
-Every trap from the book, on one page. Each links to the chapter that explains it.
+When something is wrong you know what it looks like, and not what it's called. So this is
+sorted by what you see. The number leads to the chapter where it's explained.
 
-### [Hello, screen](01-hello.md)
+### Nothing happens
 
-- **Only call `EndScreen` if `BeginScreen` was `Active`.** That's why the `return`
-  comes before the `defer`. It's the same for windows, dialogs, sheets and menus.
-  For everything else, such as panels and views, always call the `End…`.
+| What you see | What's behind it | |
+|---|---|---|
+| A button in a list ignores every press | Others have the same text, so microui takes them for one. Put a `PushID` around each row | [3](03-identity.md) |
+| Text appears for an instant, or not at all | It's drawn inside `if ….Submitted()`, which is true for one frame. Keep a value and look at that | [2](02-running-again.md) |
+| A checkbox springs back | Its variable is made inside `ui`, so it's a new one each time | [2](02-running-again.md) |
+| A result only shows up once the mouse moves | A goroutine changed something without telling anybody. Call `renderer.Invalidate` | [14](14-saving.md) |
+| A number doesn't count up the first time | A `Tween` has nothing to come from when it's first drawn | [10](10-motion.md) |
+| A test clicks and misses | Draw two frames between moving the mouse and pressing it | [16](16-testing.md) |
 
-### [Your UI is a function](02-one-idea.md)
+### It crashes
 
-- **`Submitted` is true once, for one frame.** This flashes by too fast to see:
-  
-  ```go
-  if ctx.Button("Hi").Submitted() {
-  	ctx.Label("Hello!") // gone again by the next frame
-  }
-  ```
-  
-  Remember it instead: set `a.greeted = true`, and draw the label
-  `if a.greeted`.
+| What you see | What's behind it | |
+|---|---|---|
+| `clip stack underflow` | An `End…` was called although `Begin…` wasn't `Active` | [1](01-the-smallest-program.md) |
+| A nil pointer in a list, after deleting | The list was changed while looping over it | [7](07-lists.md) |
+| A nil pointer after *Forward* in a browser, or from a bookmark | The address outlived what it pointed to | [8](08-navigation.md) |
+| An empty page in some browsers | `localStorage` was refused, and that can't be recovered from unless it's read by a call | [14](14-saving.md) |
 
-### [Remember things, name things](03-state-and-names.md)
+### It's in the wrong place
 
-- **Use a name that belongs to the thing, not its place.** With `PushID(i)`, delete
-  the first row and every other row turns into its neighbor: a swipe or an
-  animation jumps to the wrong one. An ID or a name stays put.
-- **Keep `[]*habit`, not `[]habit`.** When a slice grows, Go may move everything in
-  it. If a text field edits `&a.habits[2].name`, that address changes, and the
-  field forgets it was being typed in. Pointers don't move.
+| What you see | What's behind it | |
+|---|---|---|
+| Empty in a terminal, fine in a window | Sizes in points. A terminal counts characters | [4](04-layout.md) |
+| The bar at the bottom hangs over the edge | The gap between rows, `ctx.Style.Spacing`, was forgotten | [4](04-layout.md) |
+| Content is pushed down or cut off | A view placed with `LayoutSetNext` still takes up room | [10](10-motion.md) |
+| A background covers far more than it should | `GetClipRect` is what can be seen, not the box you're in | [13](13-platforms.md) |
+| Columns fit, but the words are gone | Width was measured in buttons. Measure it in letters | [12](12-screen-sizes.md) |
+| Content is hidden behind a phone's notch | `Viewport` was used where `SafeArea` was meant | [12](12-screen-sizes.md) |
 
-### [Put things in their place](04-layout.md)
+### It looks wrong
 
-- **`-1-footer` isn't enough.** There's a gap between rows as well. Forget
-  `ctx.Style.Spacing` and the footer hangs over the edge by a few points: just
-  enough to annoy you.
+| What you see | What's behind it | |
+|---|---|---|
+| All text after a certain point is large | A helper changed `ctx.Style` and didn't change it back | [6](06-views.md) |
+| An icon is tiny in the middle of its view | `Padding: 0` means the usual. For none it's `-1` | [6](06-views.md) |
+| Buttons are hard to read in the light theme | Their text is `ColorText`, which is dark there | [9](09-themes.md) |
+| Some corners don't follow the theme | A radius was written as a number | [9](09-themes.md) |
+| A solid looks soft | Triangles share corners, and light flows around the edge | [15](15-a-gem.md) |
+| It turns faster on another computer | The angle grows with each frame, and not with time | [15](15-a-gem.md) |
 
-### [Ask for something](05-forms.md)
+### It forgets, or remembers too much
 
-- **Empty the draft when you *open* the form, not when you close it.** There are
-  many ways to close one (Cancel, Escape, a swipe) and only one way in:
-  
-  ```go
-  a.adding = true
-  a.draft = draft{goal: 1}
-  ```
-
-### [Make it look good](06-views.md)
-
-- **`Padding: 0` means "the usual", not "none".** For none, say `-1`. That's how
-  the icon gets to use the whole circle.
-- **Put the style back.** `ctx.Style` lasts until you change it again. A helper that
-  makes text large must also make it small again, as `heading` does:
-  
-  ```go
-  old := ctx.Style.Font
-  ctx.Style.Font = renderer.Font{Size: 28, Weight: 700}
-  ctx.Label(text)
-  ctx.Style.Font = old
-  ```
-
-### [Lists that feel right](07-lists.md)
-
-- **Never delete from a list while you're looping over it.** You'd skip the next
-  one. Remember which, and do it after:
-  
-  ```go
-  var gone *habit
-  for _, h := range a.habits { … gone = h … }
-  if gone != nil { … }
-  ```
-- **A mouse can't guess that a row swipes.** Always offer the same thing another
-  way too. In chapter 8, Delete moves to a menu. In a terminal, microui shows the
-  actions as buttons, all the time.
-
-### [More than one screen](08-screens.md)
-
-- **A screen can be drawn when it's no longer there.** While one slides over
-  another, both are drawn. And somebody can open a link to a habit you've deleted.
-  So look for it, and be ready not to find it:
-  
-  ```go
-  if h == nil { // a link to one that is gone
-  	ctx.NavBar("Nothing here", &a.nav)
-  	return
-  }
-  ```
-- **Dates aren't 24 hours long.** Twice a year, some are 23 or 25. Don't subtract
-  hours to get to yesterday: count days, as `dayOf` does.
-
-### [Themes](09-themes.md)
-
-- **Text on a button is `ColorText`.** In a light theme that's dark, so a strong blue
-  button would be unreadable. Use a pale one there. It's why `apply` has an `if dark`.
-- **`ColorButtonHover` is more than hover.** Switches, sliders, progress bars and the
-  selected tab use it too. Make it your accent, not something subtle.
-
-### [Make it move](10-motion.md)
-
-- **A tween starts where it's told to go.** The first time it's drawn there's nothing
-  to come *from*, so it doesn't move. To have a bar grow as it appears, give it 0 in
-  the first frame.
-- **Something you place by hand still takes up room.** After `LayoutSetNext` and a
-  view, the next row begins *below* that view. The confetti would push the tab bar
-  off the screen. So draw such things last.
-
-### [Draw your own](11-custom-views.md)
-
-- **Make icons once.** `NewIcon` makes another one each time it's called. Use a
-  variable outside of any function, never one inside `ui`.
-- **Don't take `GetClipRect` for the box you're in.** It's the part that can be
-  *seen*. In a window it happens to be the same. In a terminal it's half the screen,
-  and your background goes everywhere. Get your cell from `LayoutNext`.
-
-### [Every screen size](12-every-size.md)
-
-- **Ask how wide it is, not what it is.** "Is it a phone?" is wrong for a phone on
-  its side, a tablet with two apps, and a small window on a large screen.
-- **Use `SafeArea`, not `Viewport`,** for what must be seen. A phone's notch and
-  home bar take some of it, and so does the keyboard. `Viewport` is right for what
-  may go under them: backgrounds, and confetti.
-
-### [Every platform](13-every-platform.md)
-
-- **`ctx.Focus() != 0` first.** Without it, typing "banana" into a field opens the
-  "new habit" form at the first *n*.
-- **A terminal doesn't tell you if it's dark.** `ctx.Dark()` is false there. Most
-  terminals are dark, so this app assumes so.
-
-### [Slow things, saved things](14-slow-things.md)
-
-- **The goroutine must not touch the app.** `ui` may be reading `a.habits` at that
-  very moment. Give it a copy (here, the bytes to write), and get the answer back
-  through a channel.
-- **Give the channel room for one:** `make(chan string, 1)`. Without it, the
-  goroutine gets stuck if nobody is looking.
-- **Write a new file, then rename it.** If the battery dies while you're writing over
-  the old one, both are gone.
-- **There may be nowhere to save.** `os.UserConfigDir` can fail, and a browser's
-  private window may refuse. Return an error and carry on: an app that forgets is
-  better than one that doesn't start.
-
-### [A prize, in 3D](15-3d.md)
-
-- **Turn by time, not by frame.** `angle += 1` is twice as fast on a screen that
-  shows twice as many frames.
-- **Make views and meshes once, and keep them.** Neither belongs in `ui`. This app
-  has one view, and one mesh for each color.
-
-### [Test it like a user](16-tests.md)
-
-- **Move the mouse and draw two frames before you click.** One to find the window
-  under it, one to find the control. Real people can't click faster than that, but
-  tests can.
-
-### [Ship it](17-ship.md)
-
-- **Have your web server compress `main.wasm`.** It's the difference between 1.5 MB
-  and 5.5. Many servers don't compress `.wasm` files until you tell them to.
-- **Choose the `-id` once.** To a phone it *is* the app. Change it, and people have
-  two of them, and the new one is empty.
+| What you see | What's behind it | |
+|---|---|---|
+| A field loses the keyboard in the middle of a word | Its string moved, because the slice around it grew. Keep pointers | [3](03-identity.md) |
+| After a deletion, another row is half swiped | Rows are known by their number. Use something that belongs to the item | [3](03-identity.md) |
+| A form opens with what was cancelled last time | Clear it when it opens. There are too many ways to close it | [5](05-input.md) |
+| Typing in a field sets off shortcuts | Check that `ctx.Focus()` is 0 first | [13](13-platforms.md) |
+| Everything is gone after a restart, and there's no error | Check what `main` connects. Tests can't | [16](16-testing.md) |
 
 ---
 

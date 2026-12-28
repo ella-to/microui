@@ -12,7 +12,7 @@
 //	store.go     where: in a file
 //	store_js.go  where: in a browser
 //	idea.go      something slow
-//	gem.go       a prize
+//	gem.go       what a week without a gap earns
 //	custom.go    controls of our own
 //	confetti.go  for when all is done
 //	theme.go     what it looks like

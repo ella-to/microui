@@ -22,7 +22,7 @@ func (a *app) ui(ctx *microui.Context) {
 	defer ctx.EndScreen()
 
 	ctx.LayoutRow([]int{-1}, 0)
-	ctx.Label("Tiny Wins")
+	ctx.Label("Daybook")
 
 	if ctx.Button("Drink a glass of water").Submitted() {
 		a.glasses++
@@ -41,7 +41,7 @@ func (a *app) ui(ctx *microui.Context) {
 
 	if a.glasses >= goal {
 		ctx.LayoutRow([]int{-1}, 0)
-		ctx.LabelEx("That's your tiny win for today!", microui.OptAlignCenter)
+		ctx.LabelEx("That's all eight for today.", microui.OptAlignCenter)
 		if ctx.Button("Start again").Submitted() {
 			a.glasses = 0
 		}

@@ -1,11 +1,13 @@
-# 6. Make it look good
+# 6. Views
 
-![The same list, first as plain rows and then as cards](assets/06-views.png)
+![The list of the last chapter, and the same list made of views](assets/06-views.png)
 
-Same data, same layout. The difference is one thing: the **view**.
+Between these two pictures the data hasn't changed, and the layout has barely been
+touched. What the right one has is *views*.
 
-A view is a box you can style. It has a color, round corners, a shadow, a border.
-It can be pressed, swiped, turned and animated. And it grows to fit what's in it.
+So far, controls have gone straight onto the screen. A view is a box that you put them
+into, and that box has an appearance: a color, a radius for its corners, a border, a
+shadow. A habit's card is one of these with a row inside.
 
 ```go
 // card is a habit. Press the circle to count one more.
@@ -26,9 +28,14 @@ func card(ctx *microui.Context, h *habit) {
 }
 ```
 
-`LayoutRow([]int{-1}, 1)` says "1 tall", but the view stretches as far as it needs.
+The row that holds the view claims to be 1 tall, which looks like a mistake. It's a
+request: a view grows to fit what's in it, and starting from 1 means that nothing but the
+content decides.
 
-## A chip
+## One color, used twice
+
+Look at the small squares with the icons. Each is a single color in two strengths, the
+icon at full and the square behind it at about a quarter:
 
 ```go
 // chip is a colored square with an icon.
@@ -42,12 +49,21 @@ func chip(ctx *microui.Context, i microui.Icon, c microui.Color) {
 }
 ```
 
-One color does it all: the icon in full, and the same color at `WithAlpha(60)`
-behind it. It looks designed, and it works on light *and* dark.
+The faint version isn't a color you'd have to pick. It's the first one with most of it
+taken away, so whatever is behind shows through, and it'll look right on a light
+background as well as a dark one without our knowing which. We'll be glad of that in
+chapter 9.
 
-## A button that isn't a `Button`
+You may have expected 0 where it says `Padding: -1`. In microui, 0 means that you've
+expressed no opinion and get the usual, and that goes for nearly every field you can
+leave out. To say *none*, you have to say it: `-1`. Without it the icon is squeezed into
+the middle of a square that's mostly margin.
 
-The round one on the right is a view with `Pressable` on:
+## A button of your own
+
+The circle on the right counts one more when it's pressed, and shows a check mark when the
+day's goal is reached. It isn't a `Button`. It's a view that has been told it can be
+pressed:
 
 ```go
 v := microui.View{
@@ -61,13 +77,18 @@ v := microui.View{
 }
 ```
 
-`Role` and `Label` are for people who can't see it. A screen reader says *"Read,
-checkbox, on"* rather than nothing at all.
+`Pressable` would be enough to make it work. The three lines after it are for people who
+can't see the circle. A screen reader finds a shape with a plus sign and has nothing to say
+about it, unless it's told that this is a checkbox, that it's called *Read*, and that it's
+on. The controls that come with microui do this by themselves. Once you build one of your own it
+becomes your job. It's three lines, and if they're missing, the people who need them will be the
+only ones to notice.
 
-## Components are functions
+## Where the components are
 
-`card`, `chip`, `check`, `heading`. No classes, no registration. A function that
-takes `ctx` *is* a component:
+Many toolkits have a notion of a component, with a way to declare one, hand it properties
+and tell it when to update. Here, `card` is a function, and so are `chip` and `check`.
+You call them:
 
 ```go aside
 for _, h := range a.habits {
@@ -75,30 +96,31 @@ for _, h := range a.habits {
 }
 ```
 
-If it can be pressed, return a `microui.Result`, as microui's own controls do.
-Then `if check(ctx, h).Submitted()` reads like everything else.
+They need nothing else, because there's nothing to keep up to date. `check` hands on the
+`Result` it got from its view, so the code that uses it reads as if it came with microui:
+`if check(ctx, h).Submitted()`.
 
-> [!WARNING]
-> **`Padding: 0` means "the usual", not "none".** For none, say `-1`. That's how
-> the icon gets to use the whole circle.
+There's one thing to watch when you write such functions. The style, `ctx.Style`, belongs to
+the whole screen. The large title is made by a helper that changes the font, and it has to
+change it back:
 
-> [!WARNING]
-> **Put the style back.** `ctx.Style` lasts until you change it again. A helper that
-> makes text large must also make it small again, as `heading` does:
->
-> ```go
-> old := ctx.Style.Font
-> ctx.Style.Font = renderer.Font{Size: 28, Weight: 700}
-> ctx.Label(text)
-> ctx.Style.Font = old
-> ```
+```go aside
+old := ctx.Style.Font
+ctx.Style.Font = renderer.Font{Size: 28, Weight: 700}
+ctx.Label(text)
+ctx.Style.Font = old
+```
 
-## Try it
+Leave out the last line and nothing is wrong with the title. It's everything *after* the
+title that's now 28 points and bold, which is a strange thing to debug from the far end.
 
-1. Give the cards a `Shadow` of 12, then 24.
-2. Make a finished card fade a little (`Fade: 0.4`).
-3. Turn the chips into circles. One number changes.
+To get a feeling for views, give the cards a `Shadow`, then make the finished ones fade
+with `Fade: 0.4`, and see which of the two you'd keep.
+
+It looks like an app now, and that raises expectations. People will press the cards. They
+will try to push them aside to get rid of them, and drag them into another order, because
+everything else on their phone lets them. At the moment nothing happens when they do.
 
 ---
 
-[← 5. Ask for something](05-forms.md) · [Contents](README.md) · [7. Lists that feel right →](07-lists.md)
+[← 5. Taking input](05-input.md) · [Contents](README.md) · [7. Lists →](07-lists.md)

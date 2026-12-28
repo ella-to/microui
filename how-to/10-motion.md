@@ -1,10 +1,16 @@
-# 10. Make it move
+# 10. Motion
 
-<img src="assets/10-confetti.gif" width="360" alt="Finishing the last habit sets off confetti">
+<img src="assets/10-confetti.gif" width="360" alt="Finishing the last habit fills its circle, brings in a banner and sets off confetti">
 
-There are two ways to move things. One you *describe*, one you *drive*.
+Animation normally means keeping track of things. Something started moving at a certain time,
+it's now a third of the way there, and it mustn't be forgotten when it arrives. That sits
+badly with a function that keeps nothing between one frame and the next. microui has two ways
+around it, and most of the skill is in knowing which one you want.
 
-## Describe it: `Motion`
+## Describing it
+
+The banner that appears when everything is done is an ordinary view inside an ordinary `if`.
+What's new is the last field.
 
 ```go
 // banner comes with a bounce, and goes quietly.
@@ -21,45 +27,74 @@ func banner(ctx *microui.Context) {
 		},
 	})
 	ctx.LayoutRow([]int{-1}, -1)
-	ctx.LabelEx("All done. What a day!", microui.OptAlignCenter)
+	ctx.LabelEx("Everything is done for today", microui.OptAlignCenter)
 	ctx.EndView()
 }
 ```
 
-There's nothing to start. Begin drawing it, and it bounces in. Stop, and it fades
-out. This runs on the platform itself, so it stays smooth while your code sleeps.
+It says how the banner enters and how it leaves, and that's as much as we have to do. In the
+first frame in which it's drawn, it bounces in. In the first in which it isn't, it fades. The
+renderer does this by itself, on a phone with the phone's own animation system, and it stays
+smooth even if our program is busy with something else.
 
-`Change: true` animates everything else: size, color, position, turn, scale. The
-round button is 0.88 large, and 1 when it's done:
+`Change: true` covers everything between arriving and leaving. When a view is suddenly
+somewhere else, or has another size or color, it travels there. The circle uses this for its
+small pop. It's drawn at 0.88 of its size, and at full size once the habit is complete, and
+nobody wrote anything about growing. The overshoot comes from the curve:
 
-```go
-Scale:     0.88,
-Motion:    microui.Motion{Change: true, Curve: microui.Spring, Duration: 450 * time.Millisecond},
-```
+![How far along each curve is as time passes](assets/10-curves.png)
 
-Only the end is given. The *pop* comes from the curve.
+`EaseOut` starts fast and settles, so it feels like an answer to your finger, and it's what
+you get if you don't ask. `Spring` goes too far and comes back. It's charming once. On
+everything, it's like talking to somebody who laughs at all their own jokes.
 
-![EaseOut, EaseInOut, Linear and Spring](assets/10-curves.png)
+## Driving it
 
-| Curve | For |
-|---|---|
-| `EaseOut` | answers to a touch. The default |
-| `EaseInOut` | things that move by themselves |
-| `Spring` | joy, in small amounts |
-| `Linear` | almost nothing |
-
-## Drive it: `Tween`
-
-A number that follows another:
+Some things aren't views. The number of days in a row should count up when it changes, and a
+number has no position to travel from. For these there's `Tween`, a value that runs after
+another value:
 
 ```go
 shown := ctx.Tween(label, float64(n), 400*time.Millisecond)
 number(ctx, int(shown+0.5), c)
 ```
 
-Go from 11 to 12, and it counts. Use it for whatever you draw yourself.
+Give it 11 in one frame and 12 in the next, and for 400 milliseconds it returns something in
+between. The very first time it returns exactly what it was given, as it has nothing to come
+from.
 
-## Confetti: one number, sixty pieces
+## The card that pushed its own contents out
+
+Each card fills with its color as the day's count goes up. A colored view behind the content
+seems ideal: put it there by hand with `LayoutSetNext`, give it a `Motion`, and let it travel.
+This is how it was first written, and this is how it looked.
+
+![On the left, the text has been pushed down and cut off](assets/10-push.png)
+
+`LayoutSetNext` decides where the next thing goes. It doesn't take that thing out of the
+layout, and after a view the next row begins *below* the view. Our background was nearly as
+tall as the card, so the content started near its lower edge.
+
+The background needs no corners and can't be pressed. It isn't a view at all, just a rectangle,
+and rectangles that are simply drawn take up no room:
+
+```go
+// level fills a row from the left, as far as full says.
+func level(ctx *microui.Context, r microui.Rect, full float64, c microui.Color) {
+	full = ctx.Tween("level", min(full, 1), 500*time.Millisecond)
+	r.X -= ctx.Style.Padding // to the edge of the row
+	r.W = int(float64(r.W+2*ctx.Style.Padding) * full)
+	ctx.DrawRect(r, c.WithAlpha(36))
+}
+```
+
+Then the card's cell is used a second time, for what goes on top of it.
+
+## Confetti
+
+There are sixty pieces, and a list of sixty particles with positions and speeds would be the
+usual way to go about it. We'll use one number. `a.parties` counts how often everything was
+finished, and a tween follows it:
 
 ```go
 along := ctx.Tween("party", float64(a.parties), 1800*time.Millisecond)
@@ -69,8 +104,22 @@ if t >= 1 || t <= 0 {
 }
 ```
 
-`a.parties` goes from 0 to 1, and the tween takes 1.8 seconds to follow. Where a
-piece is follows from how far along we are:
+So `t` runs from 0 to 1 while the confetti is in the air. Where piece 17 is at that moment can
+be worked out from 17 and `t`, and nothing has to be remembered about it. All we need is a
+direction and a speed for each piece that look random and are the same in every frame.
+
+For directions there's a lovely trick. Turn by the *golden angle* from each piece to the next,
+about 0.382 of a full circle, and they never line up, however many there are. Sunflowers do it
+with their seeds. The speeds came from the same family: steps of 0.618, the golden ratio, which
+is known for spreading things evenly.
+
+![With 0.618 the pieces form a spiral. With another sequence they scatter](assets/10-spiral.png)
+
+Two excellent sources of disorder, and together they draw a perfect spiral. The reason is
+simple once you've seen it. 0.382 and 0.618 add up to 1. As the direction moves on by one of
+them, the speed moves by the other, which is the same step backwards. Each piece's speed was
+completely decided by its direction. Either sequence would do on its own. What confetti needs
+isn't randomness, but two things that have nothing to do with each other:
 
 ```go
 angle := n * 2.4 // the golden angle: spreads them, but not in rows
@@ -79,28 +128,16 @@ x := math.Cos(angle) * speed * t
 y := math.Sin(angle)*speed*t + reach*0.7*t*t // gravity
 ```
 
-No list of particles, nothing to update, nothing to clean up.
+Speeds now go through ten values in an order of their own, and the spiral is gone.
 
-> [!WARNING]
-> **A tween starts where it's told to go.** The first time it's drawn there's nothing
-> to come *from*, so it doesn't move. To have a bar grow as it appears, give it 0 in
-> the first frame.
+The confetti is drawn at the very end, after the tab bar, for the reason we've just learned on
+the card: each piece is a view, and anything after it would be laid out below. As for the
+exercise, make it rain from the top of the screen. You only need to change where a piece begins
+and what `t` does to it.
 
-> [!WARNING]
-> **Something you place by hand still takes up room.** After `LayoutSetNext` and a
-> view, the next row begins *below* that view. The confetti would push the tab bar
-> off the screen. So draw such things last.
-
-> [!TIP]
-> Some people get dizzy, and ask their device for less motion. microui then gives
-> them less of `Motion`. You don't have to do anything.
-
-## Try it
-
-1. Replace `Spring` with `Linear` everywhere. Feel the difference.
-2. Make the confetti rain from the top.
-3. Have the flame grow with the streak.
+Everything on the screen so far has come out of the box, rearranged. The next thing Daybook
+wants to show is a year of your life in small squares, and there's no box with that in it.
 
 ---
 
-[← 9. Themes](09-themes.md) · [Contents](README.md) · [11. Draw your own →](11-custom-views.md)
+[← 9. Themes](09-themes.md) · [Contents](README.md) · [11. Controls of your own →](11-controls.md)

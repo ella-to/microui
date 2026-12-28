@@ -61,7 +61,7 @@ func (a *app) options(ctx *microui.Context, h *habit, anchor microui.Rect) {
 			a.deleting = false
 			a.remove(h)
 			a.nav.Pop()
-			ctx.Toast(h.name + " is gone")
+			ctx.Toast(h.name + " deleted")
 		}
 		ctx.EndDialog()
 	}

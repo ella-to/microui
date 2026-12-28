@@ -12,7 +12,7 @@ import (
 // terminal.
 func open() (renderer.Driver, error) {
 	n, err := renderer.NewWindow(renderer.Window{
-		Title: "Tiny Wins", Width: 960, Height: 720, MinWidth: 320, MinHeight: 480,
+		Title: "Daybook", Width: 960, Height: 720, MinWidth: 320, MinHeight: 480,
 	})
 	if err == nil {
 		return n, nil

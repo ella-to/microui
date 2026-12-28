@@ -63,7 +63,7 @@ func (a *app) sheet(ctx *microui.Context) {
 			log: map[day]int{},
 		})
 		a.adding = false
-		ctx.Toast("Added. One tiny win a day!")
+		ctx.Toast(name + " added")
 	}
 }
 

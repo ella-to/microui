@@ -7,7 +7,7 @@ import (
 
 // A browser has no files, but it remembers strings.
 
-const key = "tinywins"
+const key = "daybook"
 
 // storage returns localStorage. Some browsers refuse it, in private windows for
 // instance, by throwing. Go makes a panic of that, which can be recovered from,

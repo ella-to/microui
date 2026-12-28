@@ -33,7 +33,7 @@ func (a *app) ui(ctx *microui.Context) {
 	defer ctx.EndScreen()
 
 	ctx.LayoutRow([]int{-1}, 0)
-	ctx.Label("Tiny Wins")
+	ctx.Label("Daybook")
 
 	for _, h := range a.habits {
 		ctx.PushID(h.name)

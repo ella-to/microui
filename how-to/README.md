@@ -1,76 +1,81 @@
-# Build an app with microui
+# Daybook
 
-![Tiny Wins, in a window and as large as a phone](assets/cover.png)
+*Building an app with microui, from its first line of text to its release*
 
-You're going to build **Tiny Wins**, an app for small daily habits. It starts as
-two lines of text. It ends with themes, confetti, a 3D gem, and a version for
-every screen you own.
+![Daybook in a window and at the size of a phone](assets/cover.png)
 
-One app, seventeen short chapters. Each picks up where the last one stopped.
+A daybook was the ledger that lay open on a shop's counter. Whatever happened was
+written into it as the day went on, in the order it happened, and only later sorted
+into the proper accounts. This book builds one for habits: eight glasses of water,
+a few pages of reading, a call you keep putting off.
 
-## Contents
+It begins as a program that prints two lines in a terminal. Seventeen chapters
+later it runs in that terminal, in a window and in a browser, and can be built for a
+phone. It has themes and animation, controls that nobody but you has, and a memory. What it never
+gets is a second user interface. There's one function that describes the screen, and
+every platform is given the same one.
 
-### 🌱 Beginner: get something working
+That sounds as if it can't quite work, and it's right to be suspicious. The first
+half of the book shows why it does. The second half goes looking for the places
+where it doesn't. Confetti that flies in a perfect spiral, a list whose names vanish
+in a narrow terminal, and an app that seems to save and doesn't: all three happened
+while Daybook was being written, and each taught more than the version that worked
+the first time. You'll meet them where they occurred, with pictures.
 
-| | | You'll make |
-|---|---|---|
-| 1 | [Hello, screen](01-hello.md) | two lines of text, in three places |
-| 2 | [Your UI is a function](02-one-idea.md) | a button that fills hearts |
-| 3 | [Remember things, name things](03-state-and-names.md) | a list of habits |
-| 4 | [Put things in their place](04-layout.md) | a real layout |
-| 5 | [Ask for something](05-forms.md) | a form |
+## The chapters
 
-### 🌿 Intermediate: make it an app
+**The idea.** A few dozen lines, and everything that follows rests on them.
 
-| | | You'll make |
-|---|---|---|
-| 6 | [Make it look good](06-views.md) | cards |
-| 7 | [Lists that feel right](07-lists.md) | swipe, drag, rearrange |
-| 8 | [More than one screen](08-screens.md) | tabs, details, sheets, dialogs |
-| 9 | [Themes](09-themes.md) | five looks, light and dark |
-| 10 | [Make it move](10-motion.md) | springs and confetti |
+1. [The smallest program](01-the-smallest-program.md)
+2. [A function that runs again](02-running-again.md)
+3. [Which button is which](03-identity.md)
+4. [Layout](04-layout.md)
+5. [Taking input](05-input.md)
 
-### 🌳 Advanced: make it yours
+**The app.** Daybook becomes something you'd be willing to show.
 
-| | | You'll make |
-|---|---|---|
-| 11 | [Draw your own](11-custom-views.md) | a chart, a heat map, a new control |
-| 12 | [Every screen size](12-every-size.md) | one column or three |
-| 13 | [Every platform](13-every-platform.md) | terminal, window, web, phone |
-| 14 | [Slow things, saved things](14-slow-things.md) | saving, and waiting politely |
-| 15 | [A prize, in 3D](15-3d.md) | a gem that turns |
-| 16 | [Test it like a user](16-tests.md) | tests that click |
-| 17 | [Ship it](17-ship.md) | something to give to people |
+6. [Views](06-views.md)
+7. [Lists](07-lists.md)
+8. [Navigation](08-navigation.md)
+9. [Themes](09-themes.md)
+10. [Motion](10-motion.md)
 
-In a hurry? [All the gotchas on one page](gotchas.md).
+**The world.** Other screens, other platforms, slow disks, and people who aren't you.
 
-## Run any chapter
+11. [Controls of your own](11-controls.md)
+12. [Screen sizes](12-screen-sizes.md)
+13. [Platforms](13-platforms.md)
+14. [Saving and waiting](14-saving.md)
+15. [A gem](15-a-gem.md)
+16. [Testing](16-testing.md)
+17. [Release](17-release.md)
 
-You need [Go 1.27](https://go.dev/dl/), and to know a little of it.
+If you're here because something is broken, [Symptoms and causes](gotchas.md) lists
+every trap in the book by what it looks like from the outside.
+
+## Following along
+
+You'll need [Go 1.27](https://go.dev/dl/) and enough Go to read a loop and a struct.
+You don't need to have written a user interface before.
 
 ```sh
 git clone https://github.com/ella-to/microui
 cd microui
 ```
 
-Every chapter is a program in [`code`](code). Pick how to look at it:
+The [`code`](code) folder has the whole program as it stands at the end of each
+chapter, so you can start anywhere. There are three ways to look at one:
 
-| Where | Command | Needs |
-|---|---|---|
-| Terminal | `go run ./how-to/code/ch06` | Go |
-| Browser | `go run ./cmd/microui run web ./how-to/code/ch06` | Go |
-| Window | `go run -tags desktop ./how-to/code/ch06` | Go on Windows; [a little more](../docs/desktop.md#what-you-need) on macOS and Linux |
+```sh
+go run ./how-to/code/ch06                        # in the terminal
+go run ./cmd/microui run web ./how-to/code/ch06  # in a browser
+go run -tags desktop ./how-to/code/ch06          # in a window
+```
 
-**From chapter 6 on, use the browser or a window.** That's where the good looks
-are. (The terminal gets its turn in chapter 13.)
+The first two need nothing but Go. A window needs nothing more on Windows, and
+[a little setup](../docs/desktop.md#what-you-need) on macOS and Linux. The early
+chapters are at home in a terminal. From chapter 6 on, use a browser or a window,
+until chapter 13 returns to the terminal and finds out what we did to it.
 
-## How to read it
-
-Look at the picture, read the code, run it, then break it. Each chapter ends
-with something to try, and that's where it sticks.
-
-> [!WARNING]
-> Boxes like this one are gotchas: things that would cost you an evening.
-
-<sub>The pictures were made by running each chapter's code. The ones with a
-phone's frame are windows as large as a phone's screen.</sub>
+The pictures were recorded from this code. Those with a phone's outline show a window
+of that size, not a phone.

@@ -94,11 +94,11 @@ func TestParty(t *testing.T) {
 	}
 	water := u.app.habits[0]
 	water.log[u.app.today] = water.goal - 1
-	if u.sees("What a day!") {
+	if u.sees("Everything is done") {
 		t.Fatal("too early")
 	}
 	u.app.change(func() { water.tap(u.app.today) })
-	u.mustSee("What a day!")
+	u.mustSee("Everything is done")
 	if u.app.parties != 1 {
 		t.Error("no confetti")
 	}

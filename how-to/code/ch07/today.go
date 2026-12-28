@@ -50,7 +50,7 @@ func (a *app) list(ctx *microui.Context) {
 	}
 	if gone != nil { // now that the loop is over
 		a.habits = slices.DeleteFunc(a.habits, func(h *habit) bool { return h == gone })
-		ctx.Toast(gone.name + " is gone")
+		ctx.Toast(gone.name + " deleted")
 	}
 }
 
@@ -61,7 +61,7 @@ func (a *app) rearrange(ctx *microui.Context) {
 		ctx.Label((*h).name)
 	})
 	if moved.Changed() {
-		ctx.Toast("Looks better already")
+		ctx.Toast("Order changed")
 	}
 }
 
@@ -69,7 +69,7 @@ func empty(ctx *microui.Context) {
 	ctx.LayoutRow([]int{-1}, 2*unit(ctx))
 	ctx.Icon(microui.IconSun)
 	ctx.LayoutRow([]int{-1}, 0)
-	ctx.LabelEx("Nothing to do. Enjoy it, or add a habit!", microui.OptAlignCenter)
+	ctx.LabelEx("No habits yet. Add the first one with +.", microui.OptAlignCenter)
 }
 
 // card is what a row holds. Press the circle to count one more.

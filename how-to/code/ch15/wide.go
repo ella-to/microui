@@ -2,10 +2,10 @@ package main
 
 import "ella.to/microui"
 
-// wide reports whether there is room for things side by side: 15 buttons' worth,
-// which is 720 in a window and 45 characters in a terminal.
+// wide reports whether there is room for things side by side. Columns are read,
+// so it takes room for words, and not only for buttons.
 func wide(ctx *microui.Context) bool {
-	return ctx.SafeArea().W >= 15*unit(ctx)
+	return ctx.SafeArea().W >= 5*unit(ctx)+72*ctx.TextWidth(ctx.Style.Font, "n")
 }
 
 // open shows h: over the list on a phone, and beside it where there is room.
@@ -26,7 +26,7 @@ func (a *app) columns(ctx *microui.Context) {
 	defer ctx.EndScreen()
 
 	u := unit(ctx)
-	ctx.LayoutRow([]int{5 * u, microui.Fr(4), microui.Fr(5)}, -1)
+	ctx.LayoutRow([]int{5 * u, microui.Fr(1), microui.Fr(1)}, -1)
 
 	ctx.LayoutBeginColumn()
 	a.sidebar(ctx)
@@ -51,7 +51,7 @@ func (a *app) columns(ctx *microui.Context) {
 // sidebar is the tab bar, for where there is room at the side.
 func (a *app) sidebar(ctx *microui.Context) {
 	ctx.LayoutRow([]int{-1}, 0)
-	heading(ctx, "Tiny Wins")
+	heading(ctx, "Daybook")
 	for i, t := range tabs {
 		v := microui.View{
 			Radius: ctx.Style.Radius, Padding: -1,

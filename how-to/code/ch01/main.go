@@ -17,8 +17,8 @@ func (a *app) ui(ctx *microui.Context) {
 	defer ctx.EndScreen()
 
 	ctx.LayoutRow([]int{-1}, 0)
-	ctx.Label("Tiny Wins")
-	ctx.Text("Small things, done daily.")
+	ctx.Label("Daybook")
+	ctx.Text("Nothing written down yet.")
 }
 
 func main() {
