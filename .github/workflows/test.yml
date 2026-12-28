@@ -32,7 +32,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y mesa-vulkan-drivers libegl1 libgles2 fonts-dejavu fonts-noto-color-emoji
+          sudo apt-get install -y libgtk-4-dev xvfb mesa-vulkan-drivers libegl1 libgles2 fonts-dejavu fonts-noto-color-emoji
 
       - name: Terminal
         run: |
@@ -40,9 +40,17 @@ jobs:
           go test ./...
 
       - name: Graphics
+        if: runner.os != 'Linux'
         run: |
           go vet -tags desktop ./renderer/internal/gpu/... ./renderer/internal/desk/...
           go test -tags desktop ./renderer/internal/gpu/... ./renderer/internal/desk/...
+
+      - name: Window
+        if: runner.os == 'Linux'
+        run: |
+          go vet -tags desktop ./...
+          xvfb-run -a go test -race -tags desktop ./renderer/...
+          xvfb-run -a go test -tags desktop -v ./renderer/internal/smoke
 
       - uses: actions/upload-artifact@v5
         if: failure()
