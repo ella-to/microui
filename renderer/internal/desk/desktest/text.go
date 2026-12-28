@@ -1,7 +1,9 @@
 package desktest
 
 import (
+	"fmt"
 	"math"
+	"sync/atomic"
 	"testing"
 
 	"ella.to/microui"
@@ -26,8 +28,9 @@ func Text(t *testing.T, p desk.Platform) {
 	if i, w := p.TextWidth(mono, "iiiiiiii"), p.TextWidth(mono, "WWWWWWWW"); math.Abs(i-w) > 0.5 {
 		t.Error("monospace is not:", i, w)
 	}
-	if a, b := p.TextWidth(normal, "Hello, World"), p.TextWidth(large, "Hello, World"); math.Abs(a*2-b) > b*0.05 {
-		t.Error("twice as large is not twice as wide:", a, b)
+	// Not exactly twice: macOS's font is spaced closer when it is large.
+	if a, b := p.TextWidth(normal, "Hello, World"), p.TextWidth(large, "Hello, World"); math.Abs(a*2-b) > b*0.12 {
+		t.Error("twice as large is not about twice as wide:", a, b)
 	}
 	if a, b := p.TextWidth(normal, "a"), p.TextWidth(normal, "a  "); b < a+4 {
 		t.Error("spaces at the end are not counted:", a, b)
@@ -127,13 +130,17 @@ func Text(t *testing.T, p desk.Platform) {
 	}
 }
 
+var registered atomic.Int32
+
 // Fonts checks that a font registered from a file is used. data is that of a
 // font with an unusual width.
 func Fonts(t *testing.T, p desk.Platform, data []byte) {
-	p.DefineFont(110, host.Font{Family: "My Own", Size: 40, Weight: 400})
+	// A name of its own each time: a font stays for as long as the program.
+	family := fmt.Sprint("My Own ", registered.Add(1))
+	p.DefineFont(110, host.Font{Family: family, Size: 40, Weight: 400})
 	before := p.TextWidth(110, "iiiiiiii")
-	p.RegisterFont("My Own", data)
-	p.DefineFont(110, host.Font{Family: "My Own", Size: 40, Weight: 400})
+	p.RegisterFont(family, data)
+	p.DefineFont(110, host.Font{Family: family, Size: 40, Weight: 400})
 	after := p.TextWidth(110, "iiiiiiii")
 	wide := p.TextWidth(110, "WWWWWWWW")
 	if math.Abs(after-wide) > 0.5 || math.Abs(before-after) < 1 {
